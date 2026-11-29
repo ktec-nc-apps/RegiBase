@@ -1,0 +1,8 @@
+{
+  "base": "https://cloud.example.com",
+  "user": "ai-memory",
+  "password": "<app password>",
+  "masterKey": "<master key>",
+  "memory": 1,
+  "secret": 2
+}

@@ -128,6 +128,43 @@ class Templates {
 					['key' => 'memo', 'label' => $t('Memo'), 'type' => 'textarea'],
 				],
 			],
+			// For AIs that run commands (Claude Code, Codex CLI, Gemini CLI, ...): the keys match the
+			// tool rb.mjs, so do not rename them. 'guide' is shown before the collection is created.
+			[
+				'key' => 'ai_memory', 'name' => $t('AI memory'), 'icon' => '🧠', 'color' => '#0f766e',
+				'description' => $t('Memory shared by the AIs on all your machines: rules, notes and an index'),
+				'guide' => [
+					$t('Make this collection as a Nextcloud user just for the AI. Do not give an AI the master key of your own user: with it, the AI can read every secret field of that user.'),
+					$t('First add a record named MEMORY (the index, one line per memory) and one named common_rules (the rules every AI follows).'),
+					$t('Never write secret values in a memory. Keep them in “AI secrets” and write only their title.'),
+					$t('Create an app password for each environment the AI runs in, so you can revoke one alone.'),
+				],
+				'fields' => [
+					['key' => 'title', 'label' => $t('Name'), 'type' => 'text', 'is_title' => true, 'required' => true, 'placeholder' => 'common_rules'],
+					['key' => 'kind', 'label' => $t('Type'), 'type' => 'select', 'options' => [$t('Rule'), $t('User'), $t('Task'), $t('Reference'), $t('Index')]],
+					['key' => 'machine', 'label' => $t('Machine'), 'type' => 'text'],
+					['key' => 'creation_date', 'label' => $t('Created at'), 'type' => 'datetime_sec'],
+					['key' => 'last_updated', 'label' => $t('Last updated'), 'type' => 'datetime_sec'],
+					['key' => 'memo', 'label' => $t('Memory'), 'type' => 'textarea', 'placeholder' => $t('Do not write secret values here')],
+				],
+			],
+			[
+				'key' => 'ai_secrets', 'name' => $t('AI secrets'), 'icon' => '🔑', 'color' => '#b45309',
+				'description' => $t('Passwords and keys the AIs use, encrypted with your master key'),
+				'guide' => [
+					$t('Make this collection as a Nextcloud user just for the AI. Do not give an AI the master key of your own user: with it, the AI can read every secret field of that user.'),
+					$t('Put the value in “Password / key”: it is encrypted before it is saved. Write only what is not secret in “Details”.'),
+					$t('Create an app password for each environment the AI runs in, so you can revoke one alone.'),
+				],
+				'fields' => [
+					['key' => 'title', 'label' => $t('Title'), 'type' => 'text', 'is_title' => true, 'required' => true],
+					['key' => 'kind', 'label' => $t('Type'), 'type' => 'select', 'options' => [$t('Account'), $t('Server'), 'API', $t('Memo')]],
+					['key' => 'id', 'label' => $t('ID / user'), 'type' => 'text'],
+					['key' => 'secret', 'label' => $t('Password / key'), 'type' => 'password', 'secret' => true],
+					['key' => 'url', 'label' => 'URL', 'type' => 'url', 'placeholder' => 'https://'],
+					['key' => 'body', 'label' => $t('Details'), 'type' => 'textarea', 'placeholder' => $t('Not secret: what it is for, how to renew it')],
+				],
+			],
 			[
 				'key' => 'blank', 'name' => $t('Empty collection'), 'icon' => '📁', 'color' => '#64748b',
 				'description' => $t('Design the fields yourself from scratch'),

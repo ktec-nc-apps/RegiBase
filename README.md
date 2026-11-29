@@ -28,6 +28,9 @@ fields you set up yourself.
   account, membership, license, contact, …) or design fields from scratch.
   **Save your own templates**, and **edit the built-in ones** (a per-user override
   you can reset to the shipped default).
+- **Shared memory for AI** — every AI on every machine (Claude Code, Codex CLI, Gemini CLI, …)
+  reads the same memory and secrets, kept in one place in your Nextcloud; you can read and correct
+  them in the browser. → [Using RegiBase with AI](docs/ai-guide/en.md)
 - **Per-field input rules** — character set, min/max length, patterns.
 - **Multiple views** — list, detailed list, **spreadsheet-style table** (with a
   frozen first column and grab-to-scroll), cards, and thumbnail cards.
@@ -166,6 +169,8 @@ REGIBASE_PASSWORD='…' occ regibase:get Passwords 3708 --reveal --field=Token
   連絡先などのテンプレートから始めることも、項目を一から作ることもできます。
   **自分で作ったテンプレートを保存**でき、**標準のテンプレートも編集**できます（変更は自分のアカウントにだけ
   適用され、いつでも元に戻せます）。
+- **AI のメモリーの共有** — どの環境の AI も（Claude Code、Codex CLI、Gemini CLI など）、Nextcloud の 1 か所にある
+  同じメモリーと秘密情報を読みます。人もブラウザーで読み、直せます。→ [AI での使い方](docs/ai-guide/ja.md)
 - **項目ごとの入力規則** — 使える文字の種類、最小・最大の文字数、パターン（正規表現）を設定できます。
 - **多彩な表示形式** — リスト、詳細リスト、**表計算ソフトのようなテーブル**（先頭列を固定し、
   ドラッグでスクロール可能）、カード、サムネイル付きカードで表示できます。

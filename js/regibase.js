@@ -685,6 +685,19 @@
     </div>
   </div>
 
+  <!-- Advice shown before a template with a guide (the AI templates) is used -->
+  <div v-if="modal && modal.type==='tplGuide'" class="modal-mask">
+    <div class="modal">
+      <div class="modal-head"><h3>{{ modal.tpl.icon }} {{ modal.tpl.name }}</h3><button class="icon-btn" @click="modal={type:'template'}">✕</button></div>
+      <div class="modal-body">
+        <p style="margin-top:0">{{ t('Before you create it:') }}</p>
+        <ul class="tpl-guide"><li v-for="(g, i) in modal.tpl.guide" :key="i" style="margin-bottom:6px">{{ g }}</li></ul>
+        <p style="margin-bottom:0"><a :href="aiGuideUrl()" target="_blank" rel="noopener noreferrer">📖 {{ t('How to use RegiBase with AI') }}</a></p>
+      </div>
+      <div class="modal-foot"><button class="btn" @click="modal={type:'template'}">{{ t('← Back') }}</button><button class="btn primary" :disabled="busy" @click="createFromTemplate(modal.tpl, true)">{{ t('Create collection') }}</button></div>
+    </div>
+  </div>
+
   <!-- Record form -->
   <div v-if="modal && modal.type==='record'" class="modal-mask">
     <form class="modal" novalidate @submit.prevent="saveRecord">
@@ -4830,7 +4843,8 @@
           finally { this.templatesLoading = false; }
         }
       },
-      async createFromTemplate(tpl) {
+      async createFromTemplate(tpl, read) {
+        if (!read && tpl.guide && tpl.guide.length) { this.modal = { type: 'tplGuide', tpl }; return; }
         const body = { name: tpl.name, icon: tpl.icon, color: tpl.color, description: tpl.description, fields: tpl.fields };
         await this.createCollectionWithConflictCheck(body);
       },
@@ -4861,6 +4875,13 @@
         await this.createCollectionWithConflictCheck(pc.body, reuse ? 'reuse' : 'suffix');
       },
       cancelFolderConflict() { this.pendingCreate = null; this.modal = null; },
+      // The guide for AIs on GitHub, in the user's language when there is one
+      aiGuideUrl() {
+        const have = ['ja', 'en', 'de', 'fr', 'es', 'it', 'pt_BR', 'ru', 'zh_CN', 'ko'];
+        const l = String(pluralLang || (typeof OC !== 'undefined' && OC.getLanguage && OC.getLanguage()) || 'en').replace('-', '_');
+        const g = have.includes(l) ? l : (have.find((x) => x.split('_')[0] === l.split('_')[0]) || 'en');
+        return 'https://github.com/ktec-nc-apps/RegiBase/blob/main/docs/ai-guide/' + g + '.md';
+      },
       async refreshTemplates() {
         this.templatesLoading = true;
         try { this.templates = await api('templates'); }

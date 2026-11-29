@@ -2,6 +2,24 @@
 
 All notable changes to RegiBase.
 
+## 0.25.0 — 2026-11-29
+
+Shared memory for AI: templates, advice and a tool.
+（AI のメモリーの共有：テンプレート・助言・道具を追加しました。）
+
+### Added
+
+- **Templates "🧠 AI memory" and "🔑 AI secrets"**: every AI on every machine that can run commands (Claude Code, Codex CLI, Gemini CLI, …) reads and writes the same memory and secrets, kept in one place in your Nextcloud. You can read and correct them in the browser; a correction reaches every AI from then on. The secret values are encrypted with the master key before they are saved.
+  （**テンプレート「🧠 AI メモリー」「🔑 AI 秘密情報」**：コマンドを実行できる AI（Claude Code、Codex CLI、Gemini CLI など）が、どのマシンからでも、Nextcloud の 1 か所にある同じメモリーと秘密情報を読み書きします。人もブラウザーで読み、直せます。直した内容は次から全部の AI に伝わります。秘密の値は、マスターキーで暗号化してから保存します。）
+- **Advice before a template is used**: choosing an AI template first shows what to know (a Nextcloud user just for the AI, never your own master key, the index and the common rules to add first, an app password per environment) and a link to the guide; "Create collection" then makes it. Templates without advice are created at once, as before.
+  （**テンプレートを使う前の助言**：AI 用のテンプレートを選ぶと、まず知っておくべきこと（AI 専用の Nextcloud ユーザーを使う、自分のマスターキーは渡さない、最初に索引と共通のルールを作る、アプリパスワードは環境ごとに作る）と使い方へのリンクを表示し、「コレクションを作成」で作ります。助言の無いテンプレートは、これまでどおりすぐに作ります。）
+- **The tool `tools/ai/rb.mjs`** (Node 18 or later) for the AI: read the index, read, write, list and search memories, and read and write secrets, encrypted and decrypted on your side. Overwriting a memory keeps the text before as a version of the record, so a mistake can be put back.
+  （**道具 `tools/ai/rb.mjs`**（Node 18 以上）：索引を読む、メモリーの読み書き・一覧・検索、秘密情報の読み書き（暗号化と復号は手元で行います）。メモリーを上書きすると、前の本文がレコードのバージョンに残るので、間違えても戻せます。）
+- **Guide "Using RegiBase with AI"** in `docs/ai-guide/` (10 languages): setting up, the instructions to paste into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and the like, how to write memories, and what to watch out for.
+  （**「AI での使い方」**（`docs/ai-guide/`、10 言語）：準備、`CLAUDE.md`・`AGENTS.md`・`GEMINI.md` などに貼る指示、メモリーの書き方、注意点。）
+- The new texts are in all 21 languages.
+  （新しい文言は、21 言語すべてに訳しました。）
+
 ## 0.24.1 — 2026-11-28
 
 Sync with a KeePass file, both ways.
