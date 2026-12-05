@@ -2095,6 +2095,35 @@ class RegiBaseService {
 	 * made stricter later, or came in by an import, can still be saved (review J15).
 	 * Encrypted values cannot be read here and are left alone. The messages are the page's.
 	 */
+	/**
+	 * A required field may not be left empty. The same rule as the page's: a new record is
+	 * checked in full, an edit only where it empties a field that had a value, so a record
+	 * that came in by an import, or a field made required later, does not block every other
+	 * change to that record (review J15). Requests from scripts (the HTTP API) and the AI
+	 * tools get the check the page has always made.
+	 */
+	private function assertRequired(array $fieldsJson, array $data, array $oldData, bool $isNew): void {
+		$empty = static function ($v): bool {
+			if ($v === null) {
+				return true;
+			}
+			if (is_array($v)) {
+				return $v === [];
+			}
+			return is_scalar($v) && trim((string)$v) === '';
+		};
+		foreach ($fieldsJson as $f) {
+			if (empty($f['required'])) {
+				continue;
+			}
+			$k = $f['key'];
+			if (!$empty($data[$k] ?? null) || (!$isNew && $empty($oldData[$k] ?? null))) {
+				continue;
+			}
+			throw new FieldRuleException(strtr($this->l->t('{label} is required'), ['{label}' => (string)$f['label']]));
+		}
+	}
+
 	private function assertFieldRules(array $fieldsJson, array $data, array $oldData): void {
 		foreach ($fieldsJson as $f) {
 			$o = $f['options'] ?? null;
@@ -2143,6 +2172,7 @@ class RegiBaseService {
 	public function createRecord(string $userId, int $collectionId, array $data): array {
 		$this->requireEditable($userId, $collectionId, self::PERM_EDIT);
 		$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($collectionId));
+		$this->assertRequired($fieldsJson, $data, [], true);
 		$this->assertFieldRules($fieldsJson, $data, []);
 		$this->assertAttachmentsKept($userId, $this->collections->findById($collectionId), $fieldsJson, $data, []);
 		$this->checkAttachments($userId, $fieldsJson, $data, []);
@@ -2176,6 +2206,10 @@ class RegiBaseService {
 		$this->checkAttachments($userId, $fieldsJson, $data, $oldData);
 		$data = $this->keepForeignKeys($userId, $c, $fieldsJson, $data, $oldData);
 		$data = $this->keepHiddenSecrets($userId, $c, $share, $fieldsJson, $data, $oldData);
+		// after the hidden secrets are put back: a share that cannot see them does not send them
+		if ($checkRules) {
+			$this->assertRequired($fieldsJson, $data, $oldData, false);
+		}
 		$oldReading = (string)$r->getReading();
 		$r->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
 		$r->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
@@ -2317,6 +2351,7 @@ class RegiBaseService {
 			if ((int)$r->getCollectionId() === $collectionId && is_array($u['data'] ?? null)) {
 				$old = json_decode($r->getData() ?: '{}', true) ?: [];
 				$this->assertFieldRules($fieldsJson, $u['data'], $old);
+				$this->assertRequired($fieldsJson, $this->keepHiddenSecrets($userId, $c, $share, $fieldsJson, $u['data'], $old), $old, false);
 				$this->assertAttachmentsKept($userId, $c, $fieldsJson, $u['data'], $old);
 				$this->checkAttachments($userId, $fieldsJson, $u['data'], $old);
 			}
