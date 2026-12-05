@@ -501,7 +501,7 @@ class AiTools {
 		foreach ($records as $data) {
 			$data = is_array($data) ? $data : [];
 			$this->checkWrite($uid, $cid, $data);
-			$made[] = (int)$this->service->createRecord($uid, $cid, $data)['id'];
+			$made[] = (int)$this->service->createRecord($uid, $cid, $data, true)['id'];
 		}
 		$titles = [];
 		foreach ($made as $rid) {

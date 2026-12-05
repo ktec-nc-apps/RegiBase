@@ -2102,7 +2102,7 @@ class RegiBaseService {
 	 * change to that record (review J15). Requests from scripts (the HTTP API) and the AI
 	 * tools get the check the page has always made.
 	 */
-	private function assertRequired(array $fieldsJson, array $data, array $oldData, bool $isNew): void {
+	private function assertRequired(array $fieldsJson, array $data, array $oldData, bool $isNew, bool $secretsLater = false): void {
 		$empty = static function ($v): bool {
 			if ($v === null) {
 				return true;
@@ -2110,10 +2110,15 @@ class RegiBaseService {
 			if (is_array($v)) {
 				return $v === [];
 			}
+			// true and false are values, as the page reads them ("false" is not empty there);
+			// (string)false would be '' and refuse a required yes/no sent as a JSON boolean
+			if (is_bool($v)) {
+				return false;
+			}
 			return is_scalar($v) && trim((string)$v) === '';
 		};
 		foreach ($fieldsJson as $f) {
-			if (empty($f['required'])) {
+			if (empty($f['required']) || ($secretsLater && !empty($f['secret']))) {
 				continue;
 			}
 			$k = $f['key'];
@@ -2169,10 +2174,11 @@ class RegiBaseService {
 		}
 	}
 
-	public function createRecord(string $userId, int $collectionId, array $data): array {
+	/** @param bool $secretsLater the AI tools: they never write a secret value, the person types it on the page later */
+	public function createRecord(string $userId, int $collectionId, array $data, bool $secretsLater = false): array {
 		$this->requireEditable($userId, $collectionId, self::PERM_EDIT);
 		$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($collectionId));
-		$this->assertRequired($fieldsJson, $data, [], true);
+		$this->assertRequired($fieldsJson, $data, [], true, $secretsLater);
 		$this->assertFieldRules($fieldsJson, $data, []);
 		$this->assertAttachmentsKept($userId, $this->collections->findById($collectionId), $fieldsJson, $data, []);
 		$this->checkAttachments($userId, $fieldsJson, $data, []);
