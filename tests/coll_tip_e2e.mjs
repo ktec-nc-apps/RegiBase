@@ -30,7 +30,7 @@ try {
     ok(!!t, name + ': the tip shows');
     if (!t) continue;
     // the arrow is about 12px wide and 20px tall below its tip: keep the tip clear of that
-    const clear = t.x >= fx + 8 || t.y >= y + 18 || t.x + t.width <= fx - 4 || t.y + t.height <= y - 4;
+    const clear = t.x >= fx + 36 || t.y >= y + 44 || t.x + t.width <= fx - 4 || t.y + t.height <= y - 4;
     ok(clear, name + ': the tip is clear of the pointer (pointer ' + Math.round(fx) + ',' + Math.round(y) + '; tip ' + [t.x, t.y, t.width, t.height].map(Math.round) + ')');
     ok(t.x >= 0 && t.y >= 0 && t.x + t.width <= 1300 && t.y + t.height <= 800, name + ': the tip is inside the window');
   }
@@ -53,7 +53,7 @@ try {
   await page.evaluate(() => { const el = document.querySelector('#regibase-root'); const p = (el.__vue_app__._instance || el.__vue_app__._container._vnode.component).proxy; p.placeCollTip(1290, 300); });
   await sleep(400);
   const t4 = await tip();
-  ok(t4 && t4.x + t4.width <= 1300 - 7 && (t4.y >= 300 + 32 || t4.x + t4.width <= 1290 - 8), 'near the right edge it is pulled inside the window and stays clear of the pointer (' + (t4 ? [t4.x, t4.y, t4.width].map(Math.round) : 'none') + ', pointer 1290,300)');
+  ok(t4 && t4.x + t4.width <= 1300 - 7 && (t4.y >= 300 + 44 || t4.x + t4.width <= 1290 - 8), 'near the right edge it is pulled inside the window and stays clear of the pointer (' + (t4 ? [t4.x, t4.y, t4.width].map(Math.round) : 'none') + ', pointer 1290,300)');
   ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
 } finally { await api('DELETE', '/collections/' + col.j.id); await b.close(); }
 console.log(bad ? bad + ' FAILED' : 'ALL PASS');

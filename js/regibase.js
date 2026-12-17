@@ -5520,12 +5520,13 @@
       },
       /**
        * Where a hint of w x h goes for a pointer at (px, py): below the pointer, clear of the hand
-       * pointer (about 30px tall) and not over the element's first letters; above the pointer
+       * pointer (measured on the owner's screen, 2026-12-17: about 31px wide and 37px tall below
+       * its fingertip, which is the point) with room to spare; above the pointer
        * when it would run off the bottom of the window, and pulled in from the right edge.
        */
       tipSpot(px, py, w, h) {
         const W = window.innerWidth || 1200, Hh = window.innerHeight || 800;
-        let x = px - 6, y = py + 34;
+        let x = px - 8, y = py + 50;
         if (x + w > W - 8) x = Math.max(8, W - 8 - w);
         if (x < 8) x = 8;
         if (y + h > Hh - 8) y = Math.max(8, py - 14 - h);

@@ -34,7 +34,7 @@ try {
   if (t && process.env.OUT_) await page.screenshot({ path: process.env.OUT_ + '/tip-view-button.png', clip: { x: Math.max(0, px - 260), y: Math.max(0, py - 40), width: 560, height: 130 } });
   if (t) {
     // the hand pointer: its fingertip at the pointer, about 30px wide and 32px tall
-    const clear = t.box.y >= py + 32 || t.box.x >= px + 32 || t.box.x + t.box.width <= px - 8 || t.box.y + t.box.height <= py - 4;
+    const clear = t.box.y >= py + 44 || t.box.x >= px + 32 || t.box.x + t.box.width <= px - 8 || t.box.y + t.box.height <= py - 4;
     ok(clear, 'the hint is clear of the pointer (pointer ' + [px, py].map(Math.round) + ', hint ' + [t.box.x, t.box.y, t.box.width, t.box.height].map(Math.round) + ')');
     ok(t.box.x >= 0 && t.box.y >= 0 && t.box.x + t.box.width <= 1400 && t.box.y + t.box.height <= 900, 'and inside the window');
   }
@@ -66,7 +66,7 @@ try {
       n += 1;
       if (tb) {
         shownOk += 1;
-        const clear = tb.box.y >= y + 32 || tb.box.x >= x + 32 || tb.box.x + tb.box.width <= x - 8 || tb.box.y + tb.box.height <= y - 4;
+        const clear = tb.box.y >= y + 44 || tb.box.x >= x + 32 || tb.box.x + tb.box.width <= x - 8 || tb.box.y + tb.box.height <= y - 4;
         if (clear) clearOk += 1; else odd.push(view + ' ' + title.slice(0, 30) + ' clear?');
       } else odd.push(view + ' ' + title.slice(0, 30) + ' (no hint; element under the pointer may be another)');
       await page.mouse.move(700, 880); await sleep(150);
