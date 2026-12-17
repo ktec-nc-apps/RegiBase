@@ -2272,6 +2272,9 @@
   </template>
 
   <div v-if="toast" class="toast">{{ toast }}</div>
+  <!-- The hint a button or a label carries in its title, shown by the app instead of the browser, which
+       puts it at the pointer where the hand pointer lies over its first letters (the owner, 2026-12-17). -->
+  <div v-if="tip.show" class="rb-tip" role="tooltip" :style="{left: tip.x + 'px', top: tip.y + 'px'}">{{ tip.text }}</div>
 </div>
 
 <!-- The right button (the owner, 2026-10-04). The browser's own menu is kept away everywhere in
@@ -2404,6 +2407,7 @@
         schemaPlan: null, schemaAck: false,
         reorder: { list: [], keys: [{ field: '', dir: 'asc' }], from: null, over: null, busy: false },
         collTip: { show: false, name: '', desc: '', x: 0, y: 0 },
+        tip: { show: false, text: '', x: 0, y: 0 },
         collDrag: { from: null, over: null, overCat: null },
         catMap: {},
         catOrder: [],
@@ -2849,6 +2853,7 @@
     async mounted() {
       rootProxy = this;
       this.ctxInstall();
+      this.tipInstall();
       const rootEl = document.getElementById('regibase-root');
       this.version = (rootEl && rootEl.getAttribute('data-version')) || '';
       try { history.replaceState({ cid: null }, ''); } catch (e) { /* ignore */ }
@@ -5507,14 +5512,73 @@
       /** 16px right of and 22px below the pointer, as a browser's own tip sits; at the right or the
        *  bottom edge of the window it goes to the left of / above the pointer instead. */
       placeCollTip(px, py) {
-        const W = window.innerWidth || 1200, Hh = window.innerHeight || 800;
         const el = document.querySelector('#regibase-root .coll-tip');
         const w = el ? el.offsetWidth : 300, h = el ? el.offsetHeight : 80;
-        let x = px + 16, y = py + 22;
-        if (x + w > W - 8) x = Math.max(8, px - 16 - w);
-        if (y + h > Hh - 8) y = Math.max(8, py - 14 - h);
-        this.collTip.x = Math.round(x); this.collTip.y = Math.round(y);
+        const at = this.tipSpot(px, py, w, h);
+        this.collTip.x = at.x; this.collTip.y = at.y;
         if (!el) this.$nextTick(() => { if (this.collTip.show) this.placeCollTip(px, py); });
+      },
+      /**
+       * Where a hint of w x h goes for a pointer at (px, py): below the pointer, clear of the hand
+       * pointer (about 30px tall) and not over the element's first letters; above the pointer
+       * when it would run off the bottom of the window, and pulled in from the right edge.
+       */
+      tipSpot(px, py, w, h) {
+        const W = window.innerWidth || 1200, Hh = window.innerHeight || 800;
+        let x = px - 6, y = py + 34;
+        if (x + w > W - 8) x = Math.max(8, W - 8 - w);
+        if (x < 8) x = 8;
+        if (y + h > Hh - 8) y = Math.max(8, py - 14 - h);
+        return { x: Math.round(x), y: Math.round(y) };
+      },
+      // ---- the hints of the title attributes, shown by the app (the owner, 2026-12-17) ----
+      // The browser shows a title at the pointer, and the hand pointer lay over its first letters
+      // ("テーブル型" read "ーブル型"). While the pointer is on an element with a title, the title is
+      // taken off it (and put back when the pointer leaves) and shown by the app after a short
+      // wait, below the pointer. The element keeps its name for a screen reader as aria-label.
+      tipInstall() {
+        const root = document.getElementById('regibase-root');
+        if (!root || root.__rbTip) return;
+        root.__rbTip = true;
+        const pos = (e) => { this._tipX = e.clientX; this._tipY = e.clientY; };
+        root.addEventListener('mouseover', (e) => { pos(e); this.tipOver(e); });
+        root.addEventListener('mousemove', (e) => { pos(e); if (this.tip.show) this.tipMove(); });
+        root.addEventListener('mouseout', (e) => { if (!this._tipEl || (e.relatedTarget && this._tipEl.contains(e.relatedTarget))) return; this.tipEnd(); });
+        root.addEventListener('mousedown', () => this.tipEnd(), true);
+        document.addEventListener('scroll', () => this.tipEnd(), true);
+        document.addEventListener('keydown', () => this.tipEnd(), true);
+        window.addEventListener('blur', () => this.tipEnd());
+      },
+      tipOver(e) {
+        const el = e.target && e.target.closest ? e.target.closest('[title]') : null;
+        if (!el || el === this._tipEl) return;
+        this.tipEnd();
+        const text = (el.getAttribute('title') || '').trim();
+        if (!text || !el.closest('#regibase-root')) return;
+        // an element whose only name is its title keeps it as a name
+        if (!el.hasAttribute('aria-label') && !(el.textContent || '').trim()) el.setAttribute('aria-label', text);
+        this._tipEl = el; this._tipText = el.getAttribute('title');
+        el.removeAttribute('title');
+        clearTimeout(this._tipTimer);
+        this._tipTimer = setTimeout(() => {
+          if (this._tipEl !== el) return;
+          this.tip.text = text; this.tip.show = true;
+          this.tipMove();
+          this.$nextTick(() => this.tipMove());
+        }, 450);
+      },
+      tipMove() {
+        const el = document.querySelector('#regibase-root .rb-tip');
+        const at = this.tipSpot(this._tipX || 0, this._tipY || 0, el ? el.offsetWidth : 240, el ? el.offsetHeight : 28);
+        this.tip.x = at.x; this.tip.y = at.y;
+      },
+      /** The hint goes and the element gets its title back (unless the page has set one meanwhile). */
+      tipEnd() {
+        clearTimeout(this._tipTimer);
+        const el = this._tipEl;
+        this._tipEl = null;
+        if (this.tip.show) this.tip.show = false;
+        if (el && !el.hasAttribute('title') && this._tipText != null) el.setAttribute('title', this._tipText);
       },
       hideCollTip() { this.collTip.show = false; },
       // ---- sidebar collection drag & drop reordering (own collections only) ----

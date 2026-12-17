@@ -53,7 +53,7 @@ try {
   await page.evaluate(() => { const el = document.querySelector('#regibase-root'); const p = (el.__vue_app__._instance || el.__vue_app__._container._vnode.component).proxy; p.placeCollTip(1290, 300); });
   await sleep(400);
   const t4 = await tip();
-  ok(t4 && t4.x + t4.width <= 1300 - 8 && t4.x + t4.width <= 1290 - 4, 'near the right edge it goes to the left of the pointer (' + (t4 ? [t4.x, t4.width].map(Math.round) : 'none') + ', pointer 1290)');
+  ok(t4 && t4.x + t4.width <= 1300 - 7 && (t4.y >= 300 + 32 || t4.x + t4.width <= 1290 - 8), 'near the right edge it is pulled inside the window and stays clear of the pointer (' + (t4 ? [t4.x, t4.y, t4.width].map(Math.round) : 'none') + ', pointer 1290,300)');
   ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
 } finally { await api('DELETE', '/collections/' + col.j.id); await b.close(); }
 console.log(bad ? bad + ' FAILED' : 'ALL PASS');

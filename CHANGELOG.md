@@ -18,6 +18,8 @@ All notable changes to RegiBase.
 
 ### Fixed
 
+- **The hint of a button (what it says in its title), for instance on the four view buttons at the top, was drawn by the browser at the pointer, and the hand pointer lay over its first letters ("Table" could be read as "able").** The app now shows the hints itself, below the pointer, clear of the hand, after a short wait; they go when the pointer leaves or a button is pressed. This holds for every hint in the app.
+  （**ボタンの説明（title）— たとえば画面上の 4 つの表示の切り替え — は、ブラウザーがカーソルの位置に描くため、手の形のカーソルが最初の文字に重なっていました（「テーブル型」が「ーブル型」と読めました）。** アプリ自身が、カーソルの下、手の形から外れた位置に、少し待ってから出すようにしました。カーソルが離れるか、ボタンを押すと消えます。アプリ内のすべての説明が対象です。）
 - **The description that shows when the pointer is on a collection in the list at the left lay under the pointer and over the records' text.** It now sits beside the pointer, as a browser's own tip does, follows it, and goes to the other side at the edge of the window.
   （**左の一覧でコレクションにカーソルを合わせたときに出る説明が、カーソルとレコードの文字に重なっていました。** ブラウザー標準の吹き出しと同じように、カーソルの横に出し、カーソルに合わせて動き、画面の端では反対側に出します。）
 
