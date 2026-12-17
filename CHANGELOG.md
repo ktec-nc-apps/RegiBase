@@ -2,7 +2,10 @@
 
 All notable changes to RegiBase.
 
-## Unreleased (development branch)
+## 0.26.0 — 2026-12-17
+
+A moved or duplicated record goes to the front, the same actions everywhere, and hints that no longer hide under the pointer.
+（移動・複製したレコードは先頭に置き、操作はどこでも同じにし、カーソルに隠れない説明を出すようにしました。）
 
 ### Added
 
