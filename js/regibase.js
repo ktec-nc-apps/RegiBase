@@ -560,6 +560,7 @@
                   <div class="nc-acts">
                     <button type="button" class="btn sm" @click="copyRecord(noteCur)" :title="t('⧉ Copy all')">⧉</button>
                     <button v-if="isOwner && !isLocked" type="button" class="btn sm" @click="openTransfer(noteCur)" :title="t('↔ Move / Copy')">↔</button>
+                    <button v-if="canEdit" type="button" class="btn sm" @click="ctxDuplicate(noteCur)" :title="t('Duplicate within this collection')">{{ t('Duplicate') }}</button>
                     <button v-if="canEdit" type="button" class="btn sm primary" @click="editRecord(noteCur)">{{ t('Edit') }}</button>
                     <button v-if="canDelete" type="button" class="btn sm danger" @click="deleteRecord(noteCur)">{{ t('Delete') }}</button>
                   </div>
@@ -814,6 +815,7 @@
         <button v-if="canDelete" class="btn danger" @click="deleteRecord(modal.rec)">{{ t('Delete') }}</button>
         <button class="btn" @click="copyRecord(modal.rec)">{{ t('⧉ Copy all') }}</button>
         <button v-if="isOwner && !isLocked" class="btn" @click="openTransfer(modal.rec)">{{ t('↔ Move / Copy') }}</button>
+        <button v-if="canEdit" class="btn" @click="ctxDuplicate(modal.rec)" :title="t('Duplicate within this collection')">{{ t('Duplicate') }}</button>
         <button v-if="false" class="btn" @click="openVersions(modal.rec.id)">🕐 {{ t('Versions') }}</button>
         <button v-if="canEdit" class="btn primary" @click="editRecord(modal.rec)">{{ t('Edit') }}</button>
       </div>
@@ -3723,8 +3725,14 @@
         if (ctxSeen === e) return;                   // the cell answered before its row
         if (this.ctxTextTarget(e.target)) return;    // a text box: the root listener takes it
         ctxSeen = e; e.preventDefault();
+        // What the buttons of the note view (top right) and of the detail window offer, offered here
+        // too, under the same names and with the same conditions (the owner, 2026-12-17): edit,
+        // duplicate in this collection, copy all, move / copy to another collection, delete.
         const items = [{ label: T('Open'), run: () => this.openRecord(r) }];
+        if (this.canEdit) items.push({ label: T('Edit'), run: () => this.editRecord(r) });
         if (this.canEdit) items.push({ label: T('Duplicate'), run: () => this.ctxDuplicate(r) });
+        items.push({ label: T('⧉ Copy all'), run: () => this.copyRecord(r) });
+        if (this.isOwner && !this.isLocked) items.push({ label: T('↔ Move / Copy'), run: () => this.openTransfer(r) });
         // The value of the cell under the pointer: only a plain field that is not secret and is
         // not an attachment or a picture. A secret field is never offered, shown or not.
         if (col && col.kind === 'field' && col.field && !col.field.secret && !col.secret && !['image', 'image_crop', 'file'].includes(col.field.type)) {
