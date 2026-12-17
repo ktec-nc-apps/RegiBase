@@ -2,6 +2,25 @@
 
 All notable changes to RegiBase.
 
+## Unreleased (development branch)
+
+### Added
+
+- **The server checks required fields.** A record made or changed through the HTTP API, the AI tools or find-and-replace can no longer leave a required field empty, as the page already did not allow (GitHub #3). A field that was empty before an edit does not block that edit; an AI-made record leaves a required secret field to the person.
+  （**必須の項目を、サーバー側でも確認します。** HTTP API・AI の道具・検索置換で作ったり変えたりするレコードでも、必須の項目を空にできません（ページでは、もともとできませんでした。GitHub #3）。編集の前から空だった項目は、その編集を妨げません。AI が作るレコードでは、必須の秘密の項目は、本人に任せます。）
+
+### Changed
+
+- **A record that is moved or duplicated is put at the front of the list.** In the collection it lands in, it is now the first one the list shows (and a batch keeps the order it had); it used to go with the newest, which was the bottom of a list sorted oldest first and in the middle of one sorted by name. **Settings → Appearance and language → "Moved and duplicated records"** lets you choose the front (the default) or the back of the list instead. A list sorted by name cannot be placed by the saved order, so there the records are held at the front or the back until you leave the collection.
+  （**移動・複製したレコードは、一覧の先頭に置きます。** 移動・複製した先のコレクションで、最初に表示される位置に入ります（まとめて移したときは、元の順序のまま）。これまでは「いちばん新しい」扱いで、古い順の一覧では末尾、名前順の一覧では途中に入っていました。**設定 →「見た目と言語」→「移動・複製したレコード」** で、先頭（既定）か後方かを選べます。名前順の一覧は、保存された順序では位置を決められないため、そのコレクションを離れるまで、先頭または後方に留めます。）
+- **A record offers the same actions from its right-click menu, from the buttons at the top right of the note view and from the detail window**: edit, duplicate in this collection, copy all, move / copy to another collection, delete. The right-click menu lacked "Copy all" and "Move / Copy", and the note view and the detail window lacked "Duplicate". Someone who may only read is offered "Open" and "Copy all" only.
+  （**レコードの右クリックのメニュー、ノート型の右上のボタン、詳細の画面で、同じ操作ができるようにしました**：編集・このコレクション内に複製・全体をコピー・他のコレクションへ移動／コピー・削除。右クリックには「全体をコピー」「移動／コピー」が、ノート型と詳細の画面には「複製」がありませんでした。閲覧だけの人には「開く」と「全体をコピー」だけが出ます。）
+
+### Fixed
+
+- **The description that shows when the pointer is on a collection in the list at the left lay under the pointer and over the records' text.** It now sits beside the pointer, as a browser's own tip does, follows it, and goes to the other side at the edge of the window.
+  （**左の一覧でコレクションにカーソルを合わせたときに出る説明が、カーソルとレコードの文字に重なっていました。** ブラウザー標準の吹き出しと同じように、カーソルの横に出し、カーソルに合わせて動き、画面の端では反対側に出します。）
+
 ## 0.25.0 — 2026-11-29
 
 Shared memory for AI: templates, advice and a tool.

@@ -78,6 +78,17 @@ class RecordMapper extends QBMapper {
 		return (int)$v;
 	}
 
+	/** Lowest `sort` value in a collection (0 if empty) — used to put new records before the others. */
+	public function minSort(int $collectionId): int {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select($qb->func()->min('sort'))->from($this->getTableName())
+			->where($qb->expr()->eq('collection_id', $qb->createNamedParameter($collectionId, IQueryBuilder::PARAM_INT)));
+		$r = $qb->executeQuery();
+		$v = $r->fetchOne();
+		$r->closeCursor();
+		return (int)$v;
+	}
+
 	public function find(int $id): RecordEntity {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')->from($this->getTableName())

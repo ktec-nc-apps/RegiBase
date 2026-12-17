@@ -1203,6 +1203,8 @@ class ApiController extends Controller {
 			// taken: every edit, or only the ones the writer asks for.
 			'version_keep' => $this->service->versionKeep($uid),
 			'version_when' => $this->service->versionWhen($uid),
+			// Where a moved or duplicated record goes in its collection: 'front' or 'back'.
+			'record_placement' => $this->service->recordPlacement($uid),
 			// Width of the AI assistant's column ("500px" or "30%").
 			'ai_width' => $c->getUserValue($uid, Application::APP_ID, 'ai_width', '500px'),
 			// client-side encryption metadata (server never sees the key or plaintext)
@@ -1337,6 +1339,9 @@ class ApiController extends Controller {
 				$this->service->setVersionWhen($uid, $when);
 			}
 		}
+		if (array_key_exists('record_placement', $params) && in_array($params['record_placement'], ['front', 'back'], true)) {
+			$this->service->setRecordPlacement($uid, (string)$params['record_placement']);
+		}
 		// Width of the AI assistant's column: pixels (240-1200) or a percentage (15-60).
 		if (array_key_exists('ai_width', $params) && preg_match('/^(\d+(?:\.\d+)?)(px|%)$/', (string)$params['ai_width'], $m)) {
 			$n = (float)$m[1];
@@ -1417,7 +1422,7 @@ class ApiController extends Controller {
 			'enc_kdf_iter' => (string)\OCA\RegiBase\Service\Kdf::iterFor($this->config, $uid),
 		];
 		// the rest of the user's RegiBase settings (review P10)
-		foreach (['map_provider', 'undo_limit', 'version_keep', 'version_when'] as $k) {
+		foreach (['map_provider', 'undo_limit', 'version_keep', 'version_when', 'record_placement'] as $k) {
 			$v = $this->config->getUserValue($uid, Application::APP_ID, $k, '');
 			if ($v !== '') {
 				$struct['settings'][$k] = $v;
@@ -1633,6 +1638,9 @@ class ApiController extends Controller {
 				}
 				if (in_array($s['version_when'] ?? null, ['manual', 'auto'], true)) {
 					$this->service->setVersionWhen($uid, (string)$s['version_when']);
+				}
+				if (in_array($s['record_placement'] ?? null, ['front', 'back'], true)) {
+					$this->service->setRecordPlacement($uid, (string)$s['record_placement']);
 				}
 				// the rounds its master key was made with; a backup from before they were kept
 				// was made with 250000 (review K17)

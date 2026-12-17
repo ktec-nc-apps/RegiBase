@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\RegiBase\Service;
 
+use OCA\RegiBase\AppInfo\Application;
 use OCA\RegiBase\Db\CollectionEntity;
 use OCA\RegiBase\Db\CollectionMapper;
 use OCA\RegiBase\Db\FieldEntity;
@@ -13,6 +14,7 @@ use OCA\RegiBase\Db\RecordMapper;
 use OCA\RegiBase\Db\ShareEntity;
 use OCA\RegiBase\Db\ShareMapper;
 use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\IConfig;
 use OCP\IGroupManager;
 use OCP\IL10N;
 use OCP\ISession;
@@ -56,6 +58,7 @@ class RegiBaseService {
 		private IGroupManager $groupManager,
 		private IShareManager $shareManager,
 		private VersionJournal $journal,
+		private IConfig $config,
 	) {
 	}
 
@@ -2282,6 +2285,20 @@ class RegiBaseService {
 		return $this->versions->setWhen($userId, $when);
 	}
 
+	/**
+	 * Where a record that is moved or duplicated goes in the collection it lands in: 'front' (the
+	 * first the list shows, the default) or 'back' (the owner, 2026-12-17). A setting of the user.
+	 */
+	public function recordPlacement(string $userId): string {
+		return $this->config->getUserValue($userId, Application::APP_ID, 'record_placement', 'front') === 'back' ? 'back' : 'front';
+	}
+
+	public function setRecordPlacement(string $userId, string $where): string {
+		$where = $where === 'back' ? 'back' : 'front';
+		$this->config->setUserValue($userId, Application::APP_ID, 'record_placement', $where);
+		return $where;
+	}
+
 	/** The versions kept beside a record, newest first. */
 	public function recordVersions(string $userId, int $id): array {
 		[, $c] = $this->recordWithPerm($userId, $id, self::PERM_VIEW);
@@ -2560,10 +2577,25 @@ class RegiBaseService {
 	}
 
 	/** Like bulkInsertRecords() but returns the ids of the inserted records (for undo). */
-	private function bulkInsertRecordsIds(int $collectionId, array $dataArray): array {
+	private function bulkInsertRecordsIds(int $collectionId, array $dataArray, ?string $place = null, string $listOrder = 'created_desc'): array {
 		$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($collectionId));
 		$ts = $this->now();
 		$sort = $this->records->maxSort($collectionId);
+		// $place 'front' / 'back': where the new records stand in the list as the collection shows it.
+		// The list runs by `sort`, from the highest (newest first, the default) or from the lowest
+		// (oldest first); the new ones keep the order they were given in, top to bottom. For a list
+		// sorted by name `sort` does not decide, and the page puts them where asked.
+		// Without $place they are appended with the highest numbers, as before.
+		$n = count($dataArray);
+		$desc = $listOrder !== 'created_asc';
+		$next = null;   // [the sort of the next new record, the step to the one after]
+		if ($place === 'front' || $place === 'back') {
+			if ($desc) {   // the highest number is shown first
+				$next = $place === 'front' ? [$sort + $n, -1] : [$this->records->minSort($collectionId) - 1, -1];
+			} else {       // the lowest number is shown first
+				$next = $place === 'front' ? [$this->records->minSort($collectionId) - $n, 1] : [$sort + 1, 1];
+			}
+		}
 		$ids = [];
 		foreach ($dataArray as $data) {
 			$data = is_array($data) ? $data : [];
@@ -2571,7 +2603,7 @@ class RegiBaseService {
 			$e->setCollectionId($collectionId);
 			$e->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
 			$e->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
-			$e->setSort(++$sort);
+			if ($next !== null) { $e->setSort($next[0]); $next[0] += $next[1]; } else { $e->setSort(++$sort); }
 			$e->setCreatedAt($ts);
 			$e->setUpdatedAt($ts);
 			$e = $this->records->insert($e);
@@ -2680,7 +2712,7 @@ class RegiBaseService {
 			$moveIds[] = (int)$r->getId();
 		}
 
-		$createdIds = $this->bulkInsertRecordsIds($targetId, $mapped);
+		$createdIds = $this->bulkInsertRecordsIds($targetId, $mapped, $this->recordPlacement($userId), (string)$tgtEntity->getRecordSort());
 		$movedBack = [];
 		if ($mode === 'move') {
 			foreach ($moveIds as $mid) {
@@ -2714,7 +2746,7 @@ class RegiBaseService {
 				$this->l->t('Move %s records to “%s” (deleted here)', [count($createdIds), (string)$tgtEntity->getName()]),
 				['kind' => 'none', 'view' => ['m' => 'move', 'n' => count($createdIds), 'to' => HistoryView::cut((string)$tgtEntity->getName())]], $grp);
 		}
-		return ['count' => count($createdIds)];
+		return ['count' => count($createdIds), 'ids' => $createdIds, 'placement' => $this->recordPlacement($userId)];
 	}
 
 	// ---- CSV import ----

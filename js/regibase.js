@@ -348,7 +348,7 @@
         <span class="cat-caret">{{ catOpen !== g.key ? '▸' : '▾' }}</span><span class="cat-ic">{{ g.fixed ? '📥' : (g.icon || '📂') }}</span><span class="cat-name">{{ g.name }}</span><span v-if="g.secret" class="cat-sec" :title="t('Secret category')">🕶️</span><span class="ct">{{ g.items.length }}</span>
       </div>
       <template v-if="catOpen === g.key">
-      <button v-for="{ c, ci } in g.items" :key="c.id" class="coll-item" :class="{active: current && current.id===c.id, dragging: collDrag.from===ci, dragover: collDrag.over===ci}" @contextmenu="ctxColl($event, c)" draggable="true" @click="selectCollection(c.id)" @dragstart="cDragStart(ci, $event)" @dragover.prevent="cDragOver(ci)" @dragleave="cDragLeave(ci)" @drop.prevent="cDrop(ci)" @dragend="cDragEnd" @mouseenter="showCollTip(c, $event)" @mouseleave="hideCollTip" @focus="showCollTip(c, $event)" @blur="hideCollTip">
+      <button v-for="{ c, ci } in g.items" :key="c.id" class="coll-item" :class="{active: current && current.id===c.id, dragging: collDrag.from===ci, dragover: collDrag.over===ci}" @contextmenu="ctxColl($event, c)" draggable="true" @click="selectCollection(c.id)" @dragstart="cDragStart(ci, $event)" @dragover.prevent="cDragOver(ci)" @dragleave="cDragLeave(ci)" @drop.prevent="cDrop(ci)" @dragend="cDragEnd" @mouseenter="showCollTip(c, $event)" @mousemove="moveCollTip($event)" @mouseleave="hideCollTip" @focus="showCollTip(c, $event)" @blur="hideCollTip">
         <span class="ci-bar" :style="{background: c.color}"></span><span v-if="shareBadge(c)" class="share-badge" :title="shareBadgeTitle(c)">{{ shareBadge(c) }}</span><span class="ic">{{ c.icon }}</span><span class="nm">{{ c.name }}</span><span v-if="c.secret" class="ci-lock" :title="t('Secret collection')">🕶️</span><span v-if="c.locked" class="ci-lock" :title="t('Edit lock (view only)')">🔒</span><span class="ct">{{ c.record_count }}</span>
       </button>
       </template>
@@ -1785,6 +1785,15 @@
           <p class="dim tiny">{{ t('RegiBase can speak a different language from the rest of Nextcloud.') }}</p>
           <p class="dim tiny">{{ t('The display language switches when you press “Save”.') }}</p>
 
+          <h4>{{ t('Moved and duplicated records') }}</h4>
+          <label class="fl">
+            <select v-model="settingsForm.record_placement" :aria-label="t('Moved and duplicated records')">
+              <option value="front">{{ t('At the front of the list') }}</option>
+              <option value="back">{{ t('At the back of the list') }}</option>
+            </select>
+          </label>
+          <p class="dim tiny">{{ t('Where a record goes in the collection it is moved or duplicated into. In a list sorted by name it is held there until you leave the collection.') }}</p>
+
           <template v-if="ai.show">
             <h4>🤖 {{ t('Width of the AI assistant') }}</h4>
             <div class="fl">
@@ -2294,7 +2303,7 @@
         // and the state of the 6-digit unlock prompt.
         secretShown: false,
         secretForm: { cells: ['', '', '', '', '', ''], pin: '', err: '', busy: false },
-        settingsForm: { files_folder: '', theme: 'auto', language: 'auto', map_provider: 'google', undo_limit: 100, version_keep: 10, version_when: 'manual', aiWidthW: 500, aiWidthU: 'px' },
+        settingsForm: { files_folder: '', theme: 'auto', language: 'auto', map_provider: 'google', undo_limit: 100, version_keep: 10, version_when: 'manual', record_placement: 'front', aiWidthW: 500, aiWidthU: 'px' },
         // The AI assistant (through AI-Hub): shown only when AI-Hub is there and the
         // administrator allows this person; always shut when the app opens. It reads only
         // what the browser sends (never a secret field). conv is the token the hub keeps
@@ -2385,6 +2394,9 @@
         ],
         xfer: { mode: 'copy', recordIds: [], targetId: '', target: null, mapping: {}, appendTo: '', busy: false, newName: '' },
         selectedIds: [], delConfirm: false,
+        // Records just duplicated or moved into the collection shown, held at the front or the back of
+        // a list sorted by name (where the saved order cannot place them) until the page is left.
+        pin: null,
         // ノート形式表示の選択状態。永続化しない（セッション内のみ）。
         // グループ列＝コレクション（＝既存サイドバー）、本体は「タイトル一覧｜内容」の
         // 2列。id は右の内容ペインに表示中のレコード id。
@@ -2684,7 +2696,18 @@
       targetTextareas() {
         return this.xfer.target ? this.xfer.target.fields.filter((f) => f.type === 'textarea') : [];
       },
-      visibleRecords() { return this.records.slice(0, this.renderLimit); },
+      visibleRecords() {
+        let list = this.records;
+        const p = this.pin;
+        if (p && this.current && p.cid === this.current.id && p.ids.length && /^title_/.test(this.normSort(this.current.record_sort))) {
+          const byId = new Map(list.map((r) => [r.id, r]));
+          const hit = p.ids.map((id) => byId.get(id)).filter(Boolean);
+          const set = new Set(hit.map((r) => r.id));
+          const rest = list.filter((r) => !set.has(r.id));
+          list = p.where === 'back' ? rest.concat(hit) : hit.concat(rest);
+        }
+        return list.slice(0, this.renderLimit);
+      },
       // Quick-reference of the regex tokens that work in BOTH the server-side
       // search (PCRE, /u) and the client-side replace (JS RegExp).
       regexHelpRows() {
@@ -3178,6 +3201,7 @@
         this.showToast(T('Secret collections hidden'));
       },
       async selectCollection(id, push = true) {
+        this.pin = null;   // records held at the front or back of a name-sorted list are let go on leaving
         // a password-protected share must be unlocked (once per session) before opening
         const meta = this.collections.find((c) => c.id === id);
         if (meta && meta.shared_with_me && meta.has_password && !sharedUnlocked[id]) {
@@ -3288,6 +3312,7 @@
       },
       normSort(s) { return (s === 'kana_title' || s === 'kana_reading') ? 'title_asc' : s; },
       async setSort(v) {
+        this.pin = null;
         if (!this.current || this.normSort(this.current.record_sort) === v) return;
         if (!this.canSettings) { this.current.record_sort = v; await this.loadRecords(); return; }
         const c = await api('collections/' + this.current.id, { method: 'PATCH', body: JSON.stringify({ record_sort: v }) });
@@ -4524,7 +4549,7 @@
       },
       async saveSettings() {
         try {
-          const s = await api('settings', { method: 'PUT', body: JSON.stringify({ files_folder: this.settingsForm.files_folder, theme: this.settingsForm.theme, language: this.settingsForm.language, map_provider: this.settingsForm.map_provider, undo_limit: this.settingsForm.undo_limit, version_keep: this.settingsForm.version_keep, version_when: this.settingsForm.version_when, ai_width: clampAiWidth(this.settingsForm.aiWidthW, this.settingsForm.aiWidthU) }) });
+          const s = await api('settings', { method: 'PUT', body: JSON.stringify({ files_folder: this.settingsForm.files_folder, theme: this.settingsForm.theme, language: this.settingsForm.language, map_provider: this.settingsForm.map_provider, undo_limit: this.settingsForm.undo_limit, version_keep: this.settingsForm.version_keep, version_when: this.settingsForm.version_when, record_placement: this.settingsForm.record_placement, ai_width: clampAiWidth(this.settingsForm.aiWidthW, this.settingsForm.aiWidthU) }) });
           this.settingsForm = s; this.theme = s.theme || 'auto'; this.applyTheme();
           this.setAiWidth(s.ai_width);
           this.languages = s.languages || this.languages;
@@ -5469,10 +5494,27 @@
       showCollTip(c, e) {
         const desc = ((c && c.description) || '').trim();
         if (!desc) { this.hideCollTip(); return; }
+        // Beside the pointer, not beside the item: a tip put at the item's edge ended up under the
+        // pointer (and over the records' text) when the pointer was near that edge (the owner, 2026-12-17).
+        // With the keyboard there is no pointer: it goes beside the item as it did.
         const el = e && e.currentTarget;
         const r = (el && el.getBoundingClientRect) ? el.getBoundingClientRect() : { right: 0, top: 0 };
-        const y = Math.min(Math.round(r.top), (window.innerHeight || 800) - 140);
-        this.collTip = { show: true, name: (c.name || ''), desc, x: Math.round(r.right + 8), y: Math.max(8, y) };
+        const mouse = e && typeof e.clientX === 'number' && e.type !== 'focus';
+        this.collTip = { show: true, name: (c.name || ''), desc, x: Math.round(r.right + 8), y: Math.max(8, Math.min(Math.round(r.top), (window.innerHeight || 800) - 140)), mouse: !!mouse };
+        if (mouse) this.placeCollTip(e.clientX, e.clientY);
+      },
+      moveCollTip(e) { if (this.collTip.show && this.collTip.mouse) this.placeCollTip(e.clientX, e.clientY); },
+      /** 16px right of and 22px below the pointer, as a browser's own tip sits; at the right or the
+       *  bottom edge of the window it goes to the left of / above the pointer instead. */
+      placeCollTip(px, py) {
+        const W = window.innerWidth || 1200, Hh = window.innerHeight || 800;
+        const el = document.querySelector('#regibase-root .coll-tip');
+        const w = el ? el.offsetWidth : 300, h = el ? el.offsetHeight : 80;
+        let x = px + 16, y = py + 22;
+        if (x + w > W - 8) x = Math.max(8, px - 16 - w);
+        if (y + h > Hh - 8) y = Math.max(8, py - 14 - h);
+        this.collTip.x = Math.round(x); this.collTip.y = Math.round(y);
+        if (!el) this.$nextTick(() => { if (this.collTip.show) this.placeCollTip(px, py); });
       },
       hideCollTip() { this.collTip.show = false; },
       // ---- sidebar collection drag & drop reordering (own collections only) ----
@@ -6350,7 +6392,12 @@
         } catch (e) { alert(T('Failed to save') + ': ' + (e.message || e)); return; }
         this.clearSelection();
         await this.loadRecords(); await this.loadCollections();
+        this.pinPlaced(res, this.current && this.current.id);
         this.showToast(TN('Copied {n} items', res.count, 'Copied {n} item'));
+      },
+      /** A list sorted by name cannot be placed by the saved order: hold the new records where the setting says. */
+      pinPlaced(res, cid) {
+        this.pin = (res && Array.isArray(res.ids) && res.ids.length && cid) ? { cid, ids: res.ids.slice(), where: res.placement === 'back' ? 'back' : 'front' } : null;
       },
       openTransferBulk(mode) {
         this.xfer = { mode, recordIds: [...this.selectedIds], targetId: '', target: null, mapping: {}, appendTo: '', busy: false, newName: '' };
@@ -6454,6 +6501,7 @@
           this.clearSelection();
           await this.loadRecords();
           await this.loadCollections();
+          this.pinPlaced(res, Number(this.xfer.targetId) === (this.current && this.current.id) ? this.current.id : null);
           this.showToast(this.xfer.mode === 'move' ? TN('Moved {n} items', res.count, 'Moved {n} item') : TN('Copied {n} items', res.count, 'Copied {n} item'));
         } catch (e) { alert(T('Operation failed') + ': ' + e.message); }
         finally { this.xfer.busy = false; }
