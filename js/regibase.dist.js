@@ -11553,16 +11553,16 @@ return function render(_ctx, _cache) {
         if (!el) this.$nextTick(() => { if (this.collTip.show) this.placeCollTip(px, py); });
       },
       /**
-       * Where a hint of w x h goes for a pointer at (px, py): below the pointer, clear of the hand
-       * pointer (measured on the owner's screen, 2026-12-17: about 31px wide and 37px tall below
-       * its fingertip, which is the point) with room to spare; above the pointer
-       * when it would run off the bottom of the window, and pulled in from the right edge.
+       * Where a hint of w x h goes for a pointer at (px, py): just right of the hand pointer, level
+       * with it, as a browser's own sits but clear of it. The hand, measured on the owner's screen
+       * (2026-12-17), reaches about 10px left of the fingertip (the point), 22px right and 37px
+       * below; 8px are left over. With no room on the right it goes below the hand instead, and
+       * above the pointer when it would run off the bottom of the window.
        */
       tipSpot(px, py, w, h) {
         const W = window.innerWidth || 1200, Hh = window.innerHeight || 800;
-        let x = px - 8, y = py + 50;
-        if (x + w > W - 8) x = Math.max(8, W - 8 - w);
-        if (x < 8) x = 8;
+        let x = px + 30, y = py + 8;
+        if (x + w > W - 8) { x = Math.max(8, Math.min(px - 8, W - 8 - w)); y = py + 44; }
         if (y + h > Hh - 8) y = Math.max(8, py - 14 - h);
         return { x: Math.round(x), y: Math.round(y) };
       },
