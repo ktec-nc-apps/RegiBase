@@ -1259,7 +1259,13 @@ OC.L10N.register(
         "Details": "Опис",
         "Not secret: what it is for, how to renew it": "Не секретно: для чого, як оновлювати",
         "Before you create it:": "Перш ніж створити:",
-        "How to use RegiBase with AI": "RegiBase і ШІ"
+        "How to use RegiBase with AI": "RegiBase і ШІ",
+        "Kept because somebody else changed them later: {n}": "Залишено без змін, бо пізніше це змінив хтось інший: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "Залишено в іншій колекції, бо змінено після переміщення: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Секретні значення, для яких немає секретного поля: {n}. Усе одно перемістити й втратити їх?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Секретні значення не скопійовано, бо для них немає секретного поля: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "У цьому файлі є значення, зашифровані іншим ключем, тому його не можна імпортувати.",
+        "Secret values without a secret field to go to would be lost.": "Секретні значення, для яких немає секретного поля, буде втрачено."
     },
     "nplurals=4; plural=(n % 1 == 0 && n % 10 == 1 && n % 100 != 11 ? 0 : n % 1 == 0 && n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 1 : n % 1 == 0 && (n % 10 ==0 || (n % 10 >=5 && n % 10 <=9) || (n % 100 >=11 && n % 100 <=14 )) ? 2: 3);"
 );

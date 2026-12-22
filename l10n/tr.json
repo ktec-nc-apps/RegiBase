@@ -1258,7 +1258,13 @@
         "Details": "Ayrıntılar",
         "Not secret: what it is for, how to renew it": "Gizli değil: ne için, nasıl yenilenir",
         "Before you create it:": "Oluşturmadan önce:",
-        "How to use RegiBase with AI": "RegiBase'i yapay zekâ ile kullanmak"
+        "How to use RegiBase with AI": "RegiBase'i yapay zekâ ile kullanmak",
+        "Kept because somebody else changed them later: {n}": "Daha sonra başka biri değiştirdiği için olduğu gibi bırakılan: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "Taşındıktan sonra değiştirildiği için diğer koleksiyonda bırakılan: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Hedefte konulacak gizli alanı olmayan gizli değer: {n}. Yine de taşınsın ve bu değerler kaybolsun mu?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Hedefte gizli alan olmadığı için kopyalanmayan gizli değer: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "Bu dosyada başka bir anahtarla şifrelenmiş değerler var, bu yüzden içe aktarılamaz.",
+        "Secret values without a secret field to go to would be lost.": "Hedefte gizli alanı olmayan gizli değerler kaybolur."
     },
     "pluralForm": "nplurals=2; plural=(n > 1);"
 }

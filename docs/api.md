@@ -85,6 +85,7 @@ curl -u "$AUTH" -H 'OCS-APIRequest: true' -H 'Content-Type: application/json' \
 Optional keys in the same body:
 
 - `"_base": "<updated_at you read>"` — write only if nobody saved the record since you read it. Otherwise nothing is written and the answer is `409` with `"code": "conflict"`.
+- `"_key": "<key_id>"` — the name of the key you encrypted the secret values with (see below). If the collection uses another key by now, nothing is written and the answer is `409` with `"code": "key_changed"`.
 - `"_manualVersion": true` — keep the record as it was before this write as a numbered version (when the collection keeps versions), so it can be restored in the web interface. `GET /records/{id}/versions` lists them.
 
 ## Errors
@@ -94,7 +95,7 @@ Optional keys in the same body:
 | `400` | The request is not valid (the answer's `error` says why) |
 | `403` | You may not do this (for example a read-only share, or a locked shared collection: `"code": "locked"`) |
 | `404` | No such collection or record, or not visible to you |
-| `409` | `_base` did not match: somebody saved in the meantime |
+| `409` | `"code": "conflict"`: `_base` did not match, somebody saved in the meantime. `"code": "key_changed"`: the encryption key was changed, read the settings and the collection again. `"code": "secrets_left"`: a move would lose secret values (`values` says how many), send `"dropSecrets": true` to move anyway |
 | `412` | The `OCS-APIRequest: true` header is missing |
 
 ## Encrypted (secret) fields
@@ -102,3 +103,5 @@ Optional keys in the same body:
 A field marked secret is encrypted **in the browser** with the user's RegiBase master key before it is sent, so the server never has the plain value. Through the API you get and must send the encrypted form (`rbenc1:<iv>:<ciphertext>`).
 
 To read or write those values yourself, derive the key and encrypt the same way: PBKDF2-SHA256 over the master key, with the salt and iteration count from `GET /settings` (`enc_salt`, `enc_kdf_iter`), then AES-256-GCM. The small command-line tool [`tools/ai/rb.mjs`](../tools/ai/rb.mjs) (Node 18 or later) does exactly this and can serve as a working example. Fields that are not secret are plain JSON values.
+
+Every key has a name. A collection's `key_id` names the key its secret values are under: the master key (the same name as `enc_key_id` in `GET /settings`), or, for a collection with a key of its own (`key_wrap`), that key. Send the name as `_key` with every write that has secret values. Without it a value is stored as it is, and one made with an old key could never be opened again.

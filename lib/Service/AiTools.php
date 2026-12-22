@@ -472,8 +472,11 @@ class AiTools {
 
 	// ---- changing ----
 
-	/** A value for a field the tool may not write is refused, by name. */
-	private function checkWrite(string $uid, int $cid, array $data): void {
+	/**
+	 * A value for a field the tool may not write is refused, by name.
+	 * @return array the data as the page keeps it: several choices in one text, "a, b"
+	 */
+	private function checkWrite(string $uid, int $cid, array $data): array {
 		$all = [];
 		foreach ((array)($this->service->getCollection($uid, $cid)['fields'] ?? []) as $f) {
 			$all[(string)$f['key']] = $f;
@@ -489,7 +492,29 @@ class AiTools {
 			if (in_array($f['type'], self::ATTACH, true)) {
 				throw new \InvalidArgumentException('"' . $f['label'] . '" is an attachment field: files are added on the page.');
 			}
+			if (is_array($data[$k])) {
+				$data[$k] = self::valueText($data[$k]);
+			}
 		}
+		return $data;
+	}
+
+	/** What a record is called in a report, which goes to the AI: never by a secret value. */
+	private function nameOf(string $uid, array $record): string {
+		$fields = (array)($this->service->getCollection($uid, (int)$record['collection_id'])['fields'] ?? []);
+		$data = Reading::open($fields, (array)($record['data'] ?? []));
+		$first = '';
+		$title = [];
+		foreach ($fields as $f) {
+			$v = in_array($f['type'], self::ATTACH, true) ? '' : self::valueText($data[$f['key']] ?? '');
+			if ($v !== '') {
+				$first = $first !== '' ? $first : $v;
+				if (!empty($f['is_title'])) {
+					$title[] = $v;
+				}
+			}
+		}
+		return $title !== [] ? implode(' ', $title) : $first;
 	}
 
 	private function createRecords(string $uid, int $cid, array $records): array {
@@ -503,7 +528,7 @@ class AiTools {
 		foreach (array_values($records) as $i => $data) {
 			$data = is_array($data) ? $data : [];
 			try {
-				$this->checkWrite($uid, $cid, $data);
+				$data = $this->checkWrite($uid, $cid, $data);
 				$made[] = (int)$this->service->createRecord($uid, $cid, $data, true, $grp)['id'];
 			} catch (\Throwable $e) {
 				if ($made === []) {
@@ -517,7 +542,7 @@ class AiTools {
 		$titles = [];
 		foreach ($made as $rid) {
 			try {
-				$titles[] = (string)($this->service->getRecord($uid, $rid)['title'] ?? '');
+				$titles[] = $this->nameOf($uid, $this->service->getRecord($uid, $rid));
 			} catch (\Throwable $e) {
 			}
 		}
@@ -545,10 +570,10 @@ class AiTools {
 				$r = $this->service->getRecord($uid, $id);
 				$cid = (int)$r['collection_id'];
 				$this->mustSee($uid, $cid);
-				$this->checkWrite($uid, $cid, $patch);
-				$saved = $this->service->updateRecord($uid, $id, array_merge((array)($r['data'] ?? []), $patch), $grp);
+				$patch = $this->checkWrite($uid, $cid, $patch);
+				$saved = $this->service->updateRecord($uid, $id, array_replace((array)($r['data'] ?? []), $patch), $grp);
 				$done[] = $id;
-				$doneNames[] = (string)($saved['title'] ?? $r['title'] ?? '');
+				$doneNames[] = $this->nameOf($uid, $saved + $r);
 			} catch (\Throwable $e) {
 				$failed[] = ['id' => $id, 'why' => $e instanceof \InvalidArgumentException || $e instanceof FieldRuleException ? $e->getMessage() : (new \ReflectionClass($e))->getShortName()];
 			}
@@ -565,7 +590,7 @@ class AiTools {
 				$r = $this->service->getRecord($uid, $id);
 				$this->mustSee($uid, (int)$r['collection_id']);
 				$ok[] = $id;
-				$okNames[$id] = (string)($r['title'] ?? '');
+				$okNames[$id] = $this->nameOf($uid, $r);
 			} catch (\Throwable $e) {
 			}
 		}

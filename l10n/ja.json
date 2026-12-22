@@ -1258,7 +1258,13 @@
         "Details": "内容",
         "Not secret: what it is for, how to renew it": "秘密でないこと：用途、更新のしかた",
         "Before you create it:": "作る前に：",
-        "How to use RegiBase with AI": "AI での使い方"
+        "How to use RegiBase with AI": "AI での使い方",
+        "Kept because somebody else changed them later: {n}": "後から他の人が変更したため、戻さずに残しました：{n} 件",
+        "Left in the other collection because they were changed after the move: {n}": "移動した後に変更されていたため、移動先に残しました：{n} 件",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "移動先に、秘匿項目の値を入れられる秘匿項目がありません（{n} 件）。移動すると、これらの値は失われます。移動しますか？",
+        "Secret values not copied, because they have no secret field to go to: {n}": "コピー先に入れられる秘匿項目がないため、コピーしなかった秘匿項目の値：{n} 件",
+        "This file holds values encrypted with another key, so it cannot be imported.": "このファイルには別の鍵で暗号化された値が入っているため、取り込めません。",
+        "Secret values without a secret field to go to would be lost.": "入れられる秘匿項目が移動先にない値があり、移動すると失われます。"
     },
     "pluralForm": "nplurals=1; plural=0;"
 }

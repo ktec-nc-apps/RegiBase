@@ -1258,7 +1258,13 @@
         "Details": "Podrobnosti",
         "Not secret: what it is for, how to renew it": "Není tajné: k čemu slouží, jak ho obnovit",
         "Before you create it:": "Než ji vytvoříte:",
-        "How to use RegiBase with AI": "RegiBase s AI"
+        "How to use RegiBase with AI": "RegiBase s AI",
+        "Kept because somebody else changed them later: {n}": "Ponecháno, protože je později změnil někdo jiný: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "Ponecháno v druhé kolekci, protože se po přesunutí změnily: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Tajné hodnoty, pro které v cíli není tajné pole: {n}. Přesto přesunout a přijít o ně?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Nezkopírované tajné hodnoty, protože pro ně v cíli není tajné pole: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "Tento soubor obsahuje hodnoty zašifrované jiným klíčem, proto ho nelze importovat.",
+        "Secret values without a secret field to go to would be lost.": "Tajné hodnoty, pro které v cíli není tajné pole, by se ztratily."
     },
     "pluralForm": "nplurals=4; plural=(n == 1 && n % 1 == 0) ? 0 : (n >= 2 && n <= 4 && n % 1 == 0) ? 1: (n % 1 != 0 ) ? 2 : 3;"
 }

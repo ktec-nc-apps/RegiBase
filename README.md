@@ -141,6 +141,7 @@ occ regibase:get <collection> <record> [--field=KEY] [-o json]
 occ regibase:export <collection> [--format=json|csv]
 occ regibase:find <collection> <query> [--regex]   # search by field value
 occ regibase:master <status|set|change|remove> --user=UID   # manage the master key
+occ regibase:master check --user=UID   # count secret values left in plain text or under an old key (changes nothing)
 ```
 
 `<collection>` is an id or a name. Everything except `regibase:master` is **read-only**. Secret fields
@@ -273,6 +274,7 @@ occ regibase:get <collection> <record> [--field=KEY] [-o json]
 occ regibase:export <collection> [--format=json|csv]
 occ regibase:find <collection> <query> [--regex]   # 項目の値で検索（正規表現も可）
 occ regibase:master <status|set|change|remove> --user=UID   # マスターキーの管理
+occ regibase:master check --user=UID   # 平文のまま、または古い鍵のまま残っている秘匿項目の値を数える（書き換えはしない）
 ```
 
 `<collection>` には ID または名前を指定します。`regibase:master` 以外のコマンドは**読み取り専用**です。秘匿項目は

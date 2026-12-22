@@ -2,6 +2,26 @@
 
 All notable changes to RegiBase.
 
+## 0.26.2 — 2026-12-23
+
+Fixes, among them for the master key and for undo. Please update. (マスターキーと「元に戻す」を含む、不具合の修正です。更新してください。)
+
+### Fixed
+- Security fixes. (セキュリティの修正。)
+- Setting, changing or removing the master key rewrites every secret value at once, in the records, the versions and the history, or nothing at all. If something was saved in the meantime, it stops and asks you to try again. (マスターキーの設定・変更・解除では、レコード・バージョン・履歴にある秘密の値を、まとめて書き換えます。途中で失敗したときは、何も変わりません。その間にほかの保存があったときは、中止して知らせます。)
+- A page that still has an old key can no longer save a value nobody can open: it asks you to reload, and what you typed stays. (古いキーを持ったままの画面からは、開けなくなる値を保存できません。再読み込みを案内し、入力した内容は残します。)
+- Undo is done completely or not at all, and it no longer overwrites what somebody else changed afterwards: it tells you how many records were left as they are. (「元に戻す」は、途中で失敗したら何も変えません。後からほかの人が変えた内容は上書きせず、そのまま残した件数を知らせます。)
+- Restoring a version no longer removes a record that was moved elsewhere and edited there. (バージョンを戻しても、別のコレクションへ移してから編集したレコードは消えません。)
+- Moving or copying no longer puts secret values into a memo; you are asked before any would be lost. (移動・コピーで、秘密の値がメモに混ざらないようにしました。失われる値があるときは、先に確認します。)
+- A duplicate of a secret collection is secret too. (シークレットコレクションの複製も、シークレットになります。)
+- Changes by the AI: fields whose name is a number keep their values, and multiple choices are stored as the page stores them. (AI による変更で、名前が数字だけの項目の値が消えないようにしました。複数選択の値も、画面と同じ形で保存します。)
+- Exporting to JSON and importing again keeps the choices and "required". Importing files with numeric names works. (JSON で書き出して取り込み直しても、選択肢と「必須」の設定が残ります。名前が数字だけの項目も取り込めます。)
+- Editing the fields, and updating from KeePass, no longer overwrite what somebody else saved in the meantime. (項目の設定変更と KeePass からの更新で、ほかの人の保存を上書きしないようにしました。)
+- The history list loads faster. (履歴の一覧を速く読み込みます。)
+
+### Added
+- `occ regibase:master check --user=UID` counts secret values that are not encrypted or that the key does not open. It shows no values and changes nothing. (`occ regibase:master check --user=UID`：暗号化されていない値や、今のキーで開けない値の件数を調べます。値は表示せず、何も変えません。)
+
 ## 0.26.1 — 2026-12-22
 
 Fixes. Please update. (不具合の修正です。更新してください。)

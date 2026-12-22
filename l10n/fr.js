@@ -1259,7 +1259,13 @@ OC.L10N.register(
         "Details": "Détails",
         "Not secret: what it is for, how to renew it": "Non secret : à quoi ça sert, comment le renouveler",
         "Before you create it:": "Avant de la créer :",
-        "How to use RegiBase with AI": "Utiliser RegiBase avec une IA"
+        "How to use RegiBase with AI": "Utiliser RegiBase avec une IA",
+        "Kept because somebody else changed them later: {n}": "Conservés, car quelqu’un d’autre les a modifiés ensuite : {n}",
+        "Left in the other collection because they were changed after the move: {n}": "Laissés dans l’autre collection, car ils ont été modifiés après le déplacement : {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Valeurs secrètes sans champ secret pour les recevoir : {n}. Déplacer quand même et les perdre ?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Valeurs secrètes non copiées, faute de champ secret pour les recevoir : {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "Ce fichier contient des valeurs chiffrées avec une autre clé ; il ne peut pas être importé.",
+        "Secret values without a secret field to go to would be lost.": "Des valeurs secrètes sans champ secret pour les recevoir seraient perdues."
     },
     "nplurals=2; plural=(n > 1);"
 );

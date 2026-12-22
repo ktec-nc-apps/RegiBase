@@ -1258,7 +1258,13 @@
         "Details": "说明",
         "Not secret: what it is for, how to renew it": "不机密的内容：用途、更新方法",
         "Before you create it:": "创建之前：",
-        "How to use RegiBase with AI": "在 AI 中使用 RegiBase"
+        "How to use RegiBase with AI": "在 AI 中使用 RegiBase",
+        "Kept because somebody else changed them later: {n}": "之后被其他人修改过，因此保留未动：{n}",
+        "Left in the other collection because they were changed after the move: {n}": "移动后又被修改过，因此保留在另一个集合中：{n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "目标中没有可存放的机密字段的机密值：{n}。仍要移动并丢失这些值吗？",
+        "Secret values not copied, because they have no secret field to go to: {n}": "因目标中没有机密字段而未复制的机密值：{n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "此文件包含用另一个密钥加密的值，因此无法导入。",
+        "Secret values without a secret field to go to would be lost.": "目标中没有机密字段可存放的机密值将会丢失。"
     },
     "pluralForm": "nplurals=1; plural=0;"
 }

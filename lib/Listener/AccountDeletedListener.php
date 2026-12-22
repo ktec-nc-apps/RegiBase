@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\RegiBase\Listener;
 
+use OCA\RegiBase\Service\HistoryService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
@@ -21,7 +22,7 @@ use Psr\Log\LoggerInterface;
  * @template-implements IEventListener<Event>
  */
 class AccountDeletedListener implements IEventListener {
-	public function __construct(private IDBConnection $db, private LoggerInterface $logger) {
+	public function __construct(private IDBConnection $db, private LoggerInterface $logger, private HistoryService $history) {
 	}
 
 	public function handle(Event $event): void {
@@ -35,6 +36,7 @@ class AccountDeletedListener implements IEventListener {
 	public function forUser(string $uid): void {
 		$this->db->beginTransaction();
 		try {
+			$this->history->clearForUser($uid);   // with what others changed in collections deleted before
 			$qb = $this->db->getQueryBuilder();
 			$qb->select('id')->from('regibase_collections')->where($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)));
 			$cids = array_map('intval', $qb->executeQuery()->fetchAll(\PDO::FETCH_COLUMN));
@@ -55,9 +57,10 @@ class AccountDeletedListener implements IEventListener {
 				foreach (['regibase_records', 'regibase_fields', 'regibase_shares', 'regibase_history', 'regibase_versions'] as $t) {
 					$this->deleteIn($t, 'collection_id', $chunk);
 				}
+				$this->deleteIn('regibase_keys', 'collection_id', $chunk);
 				$this->deleteIn('regibase_collections', 'id', $chunk);
 			}
-			foreach (['regibase_history', 'regibase_templates'] as $t) {
+			foreach (['regibase_history', 'regibase_templates', 'regibase_keys'] as $t) {
 				$qb = $this->db->getQueryBuilder();
 				$qb->delete($t)->where($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)))->executeStatement();
 			}

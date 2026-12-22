@@ -6,6 +6,8 @@ namespace OCA\RegiBase\Command;
 
 use OCA\RegiBase\AppInfo\Application;
 use OCA\RegiBase\Service\Kdf;
+use OCA\RegiBase\Service\KeyChange;
+use OCA\RegiBase\Service\KeyChangedException;
 use OCA\RegiBase\Service\SecretSweep;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
@@ -23,14 +25,15 @@ use Symfony\Component\Console\Question\Question;
  *   occ regibase:master set     --user=UID   (--new-password / REGIBASE_NEW_PASSWORD)
  *   occ regibase:master change  --user=UID   (--password + --new-password)
  *   occ regibase:master remove  --user=UID   (--password)   -> decrypt to plain text
+ *   occ regibase:master check   --user=UID   [--password]   -> count what is not as it should be
  */
 class MasterKey extends Base {
 	private const PREFIX = 'rbenc1:';
 
 	protected function configure(): void {
 		$this->setName('regibase:master')
-			->setDescription('Manage the encryption master key: status | set | change | remove')
-			->addArgument('action', InputArgument::REQUIRED, 'status | set | change | remove')
+			->setDescription('Manage the encryption master key: status | set | change | remove | check')
+			->addArgument('action', InputArgument::REQUIRED, 'status | set | change | remove | check')
 			->addOption('user', 'u', InputOption::VALUE_REQUIRED, 'User id (required)')
 			->addOption('password', null, InputOption::VALUE_REQUIRED, 'Current master key (or REGIBASE_PASSWORD env)')
 			->addOption('new-password', null, InputOption::VALUE_REQUIRED, 'New master key (or REGIBASE_NEW_PASSWORD env)')
@@ -70,15 +73,12 @@ class MasterKey extends Base {
 				}
 				$newSalt = base64_encode(random_bytes(16));
 				$newKey = Kdf::derive($new, $newSalt, Kdf::CURRENT);
-				$res = $this->sweep($uid, function (string $v) use ($newKey): array {
-					return $this->isEnc($v) ? [null, true] : [$this->enc($newKey, $v), true];
-				});
-				$this->commit($res['pending'], function () use ($uid, $app, $newSalt, $newKey): void {
-					$this->config->setUserValue($uid, $app, 'enc_salt', $newSalt);
-					$this->config->setUserValue($uid, $app, 'enc_verifier', $this->enc($newKey, 'regibase-ok'));
-					$this->config->setUserValue($uid, $app, 'enc_kdf_iter', (string)Kdf::CURRENT);
-					$this->config->setUserValue($uid, $app, 'enc_enabled', '1');
-				});
+				$res = $this->rekey($uid, fn (string $v): string => $this->isEnc($v) ? $v : $this->enc($newKey, $v), null, null,
+					['enc_enabled' => true, 'enc_salt' => $newSalt, 'enc_verifier' => $this->enc($newKey, 'regibase-ok'), 'enc_kdf_iter' => Kdf::CURRENT]);
+				if ($res['failedIn'] !== []) {
+					$output->writeln(sprintf('<error>%d value(s) failed to decrypt — encryption NOT enabled, nothing was written.</error> Records: %s', count($res['failedIn']), implode(', ', $res['failedIn'])));
+					return 1;
+				}
 				$output->writeln(sprintf('<info>Encryption enabled.</info> Encrypted %d value(s) in %d record(s).', $res['values'], $res['records']));
 				return 0;
 
@@ -101,27 +101,16 @@ class MasterKey extends Base {
 				}
 				$newSalt = base64_encode(random_bytes(16));
 				$newKey = Kdf::derive($new, $newSalt, Kdf::CURRENT);
-				$res = $this->sweep($uid, function (string $v) use ($oldKey, $newKey): array {
-					if (!$this->isEnc($v)) {
-						return [$this->enc($newKey, $v), true]; // encrypt any left-over plaintext too
-					}
-					$p = $this->dec($oldKey, $v);
-					return $p === null ? [null, false] : [$this->enc($newKey, $p), true];
-				}, function (string $wrap) use ($oldKey, $newKey): array {
-					// a collection with a key of its own: its values stay, its key is wrapped again
-					$raw = $this->dec($oldKey, $wrap);
-					return $raw === null ? [false, null, null] : [true, null, $this->enc($newKey, $raw), base64_decode($raw, true)];
-				}, fn (string $v): ?string => $this->dec($oldKey, $v));
-				if ($res['fail'] > 0) {
+				$res = $this->rekey($uid, function (string $v) use ($oldKey, $newKey): ?string {
+					$p = $this->dec($oldKey, $v);   // plain text left over is encrypted too
+					return $p === null ? null : $this->enc($newKey, $p);
+				}, fn (string $v): ?string => $this->dec($oldKey, $v), fn (string $raw): string => $this->enc($newKey, $raw),
+					['enc_salt' => $newSalt, 'enc_verifier' => $this->enc($newKey, 'regibase-ok'), 'enc_kdf_iter' => Kdf::CURRENT]);
+				if ($res['failedIn'] !== []) {
 					// Nothing has been written: every value is still under the current key.
-					$output->writeln(sprintf('<error>%d value(s) failed to decrypt — master key NOT changed, nothing was written.</error> Records: %s', $res['fail'], implode(', ', $res['failedIn'])));
+					$output->writeln(sprintf('<error>%d value(s) failed to decrypt — master key NOT changed, nothing was written.</error> Records: %s', count($res['failedIn']), implode(', ', $res['failedIn'])));
 					return 1;
 				}
-				$this->commit($res['pending'], function () use ($uid, $app, $newSalt, $newKey): void {
-					$this->config->setUserValue($uid, $app, 'enc_salt', $newSalt);
-					$this->config->setUserValue($uid, $app, 'enc_verifier', $this->enc($newKey, 'regibase-ok'));
-					$this->config->setUserValue($uid, $app, 'enc_kdf_iter', (string)Kdf::CURRENT);
-				});
 				$output->writeln(sprintf('<info>Master key changed.</info> Re-encrypted %d value(s) in %d record(s).', $res['values'], $res['records']));
 				return 0;
 
@@ -145,223 +134,143 @@ class MasterKey extends Base {
 						return 0;
 					}
 				}
-				$res = $this->sweep($uid, function (string $v) use ($oldKey): array {
-					if (!$this->isEnc($v)) {
-						return [null, true];
-					}
-					$p = $this->dec($oldKey, $v);
-					return $p === null ? [null, false] : [$p, true];
-				}, function (string $wrap) use ($oldKey): array {
-					$raw = $this->dec($oldKey, $wrap);
-					$dek = $raw === null ? false : base64_decode($raw, true);
-					if ($dek === false || strlen($dek) !== 32) {
-						return [false, null, null];
-					}
-					$values = function (string $v) use ($dek): array {
-						if (!$this->isEnc($v)) {
-							return [null, true];
-						}
-						$p = $this->dec($dek, $v);
-						return $p === null ? [null, false] : [$p, true];
-					};
-					return [true, $values, '', $dek];   // '' = the collection's key is taken away
-				}, fn (string $v): ?string => $this->dec($oldKey, $v));
-				if ($res['fail'] > 0) {
-					$output->writeln(sprintf('<error>%d value(s) failed to decrypt — encryption NOT removed, nothing was written.</error> Records: %s', $res['fail'], implode(', ', $res['failedIn'])));
+				$res = $this->rekey($uid, fn (string $v): ?string => $this->dec($oldKey, $v), fn (string $v): ?string => $this->dec($oldKey, $v), null, ['clear' => true]);
+				if ($res['failedIn'] !== []) {
+					$output->writeln(sprintf('<error>%d value(s) failed to decrypt — encryption NOT removed, nothing was written.</error> Records: %s', count($res['failedIn']), implode(', ', $res['failedIn'])));
 					return 1;
 				}
-				$this->commit($res['pending'], function () use ($uid, $app): void {
-					$this->config->deleteUserValue($uid, $app, 'enc_enabled');
-					$this->config->deleteUserValue($uid, $app, 'enc_salt');
-					$this->config->deleteUserValue($uid, $app, 'enc_verifier');
-					$this->config->deleteUserValue($uid, $app, 'enc_kdf_iter');
-				});
 				$output->writeln(sprintf('<info>Master key removed.</info> Decrypted %d value(s) in %d record(s); secret fields are now plain text.', $res['values'], $res['records']));
 				return 0;
 
+			case 'check':
+				return $this->check($input, $output, $uid, $enabled, $salt, $verifier, $iter);
+
 			default:
-				$output->writeln('<error>Unknown action. Use: status | set | change | remove.</error>');
+				$output->writeln('<error>Unknown action. Use: status | set | change | remove | check.</error>');
 				return 1;
 		}
 	}
 
 	/**
-	 * Work out $transform for every non-empty secret-field value across the user's
-	 * collections -- hidden ones included -- WITHOUT writing anything.
+	 * Every secret value the user has, wherever it is kept, put through $value and written with
+	 * the key settings in one go; one record value that does not come through, and nothing is
+	 * (review P1/K4). A collection's own key is wrapped again with $wrap, its values staying as
+	 * they are; without $wrap it is taken away and its values are opened.
 	 *
-	 * It used to write each record the moment it was done. One value that would not
-	 * decrypt then left the records already written under a new key whose salt was
-	 * thrown away: "NOT changed" was printed, and those secrets could never be read
-	 * again (review P1/K4). Now nothing is written until every value has come
-	 * through, and then all of it goes in one transaction (commit()).
-	 * $transform(string $v): array{0: ?string, 1: bool}  // [newValue|null, ok]
-	 * @return array{records:int, values:int, fail:int, failedIn:list<string>, pending:list<array{0:mixed,1:string}>}
+	 * @param callable(string): ?string $value a value under the master key -> its new one, null: does not open
+	 * @param ?callable(string): ?string $open opens a value under the current master key
+	 * @return array{records: int, values: int, failedIn: list<string>}
 	 */
-	/**
-	 * @param callable|null $fromMaster opens a value under the current master key (null if it
-	 *        does not open). A collection with a key of its own can still have values under the
-	 *        master key in its versions and undo history, from before it got its key; they are
-	 *        opened with it and put under the collection key, or to plain text when the key goes
-	 *        (review, second look).
-	 */
-	private function sweep(string $uid, callable $transform, ?callable $forWrapped = null, ?callable $fromMaster = null): array {
-		$rc = 0;
-		$vc = 0;
-		$fail = 0;
+	private function rekey(string $uid, callable $value, ?callable $open, ?callable $wrap, array $settings): array {
+		$change = \OCP\Server::get(KeyChange::class);
+		$owned = $change->read($uid);
 		$failedIn = [];
-		$pending = [];
 		$wraps = [];
-		$tfFor = [];   // collection id -> the transform for its values (absent = leave them)
-		$dekFor = [];  // collection id -> [its own key (raw), the transform for its values or null]
-		foreach ($this->collections->findAllForUser($uid) as $c) {
-			$cid = (int)$c->getId();
-			// A collection shared with its secrets has a key of its own (wrapped with the
-			// master key). $forWrapped says what happens to it: [ok, value transform or
-			// null to leave the values, new wrap or '' to take the key away].
-			$doValues = $transform;
-			$wrap = (string)($c->getKeyWrap() ?? '');
-			if ($wrap !== '') {
-				if ($forWrapped === null) {
-					continue;
+		$dek = [];
+		foreach ($owned['wraps'] as $ref => $w) {
+			$ref = (string)$ref;
+			$raw = $open !== null ? $open($w) : null;
+			$k = $raw === null ? false : base64_decode($raw, true);
+			if ($k === false || strlen($k) !== 32) {
+				if (!str_starts_with($ref, 'h')) {   // the key of a deleted collection: it was lost before
+					$failedIn[] = 'collection #' . $ref . ' (its key)';
 				}
-				[$okW, $vt, $newWrap, $dek] = $forWrapped($wrap) + [false, null, null, null];
-				if (!$okW) {
-					$fail++;
-					$failedIn[] = 'collection #' . $cid . ' (its key)';
-					continue;
-				}
-				$wraps[] = [$c, $newWrap];
-				if (is_string($dek) && strlen($dek) === 32) {
-					$dekFor[$cid] = [$dek, $vt];
-				}
-				if ($vt === null) {
-					continue;
-				}
-				$doValues = $vt;
-			}
-			$tfFor[$cid] = $doValues;
-			$keys = [];
-			foreach ($this->fields->findForCollection($cid) as $f) {
-				if ($f->getSecret()) {
-					$keys[] = $f->getFieldKey();
-				}
-			}
-			foreach ($this->records->findForCollection($cid) as $r) {
-				$data = json_decode($r->getData() ?: '{}', true);
-				if (!is_array($data)) {
-					continue;
-				}
-				$dirty = false;
-				// secret fields, and ciphertext left in a field that is no longer secret (review P9)
-				foreach (SecretSweep::pick($data, $keys) as $k => $v) {
-					[$nv, $ok] = $doValues($v);
-					if (!$ok) {
-						$fail++;
-						$failedIn[] = '#' . $r->getId() . ' (' . $k . ')';
-						continue;
-					}
-					if ($nv !== null && $nv !== $v) {
-						$data[$k] = $nv;
-						$dirty = true;
-						$vc++;
-					}
-				}
-				if ($dirty) {
-					$pending[] = [$r, json_encode($data, JSON_UNESCAPED_UNICODE)];
-					$rc++;
-				}
-			}
-		}
-		// The same values in the versions and the undo history (review P9, K12).
-		$sweep = \OCP\Server::get(SecretSweep::class);
-		$extra = $sweep->collect($uid);
-		$histWraps = [];
-		foreach ($extra['wraps'] as $ref => $wrap) {
-			if ($forWrapped === null) {
 				continue;
 			}
-			[$okW, $vt, $newWrap, $dek] = $forWrapped($wrap) + [false, null, null, null];
-			if (!$okW) {
-				continue; // a deleted collection's key that no longer opens: its values stay as they are
-			}
-			$histWraps[$ref] = $newWrap;
-			if (is_string($dek) && strlen($dek) === 32) {
-				$dekFor[$ref] = [$dek, $vt];
-			}
-			if ($vt !== null) {
-				$tfFor[$ref] = $vt;
-			}
+			$dek[$ref] = $k;
+			$wraps[$ref] = $wrap !== null ? $wrap($raw) : null;
 		}
-		$out = ['vers' => [], 'hist' => []];
-		foreach (['vers', 'hist'] as $kind) {
-			foreach ($extra[$kind] as $it) {
-				$tf = $tfFor[$it['collection']] ?? (is_int($it['collection']) || isset($extra['wraps'][$it['collection']]) ? null : $transform);
-				if (isset($dekFor[$it['collection']])) {
-					[$dek, $vt] = $dekFor[$it['collection']];
-					$tf = function (string $v) use ($dek, $vt, $fromMaster): array {
-						if (!$this->isEnc($v) || $this->dec($dek, $v) !== null) {
-							return $vt !== null ? $vt($v) : [null, true];
-						}
-						$p = $fromMaster !== null ? $fromMaster($v) : null;
-						if ($p === null) {
-							return [null, false];
-						}
-						return $vt !== null ? [$p, true] : [$this->enc($dek, $p), true];
-					};
-				}
-				if ($tf === null) {
-					continue;
-				}
+		$seen = [];   // the same value of the same record keeps the same ciphertext wherever it is
+		$n = 0;
+		$out = ['items' => [], 'vers' => [], 'hist' => []];
+		foreach ($out as $kind => $_) {
+			foreach ($owned[$kind] as $it) {
+				$ref = (string)$it['collection'];
 				$data = [];
 				foreach ($it['data'] as $k => $v) {
-					[$nv, $ok] = $tf($v);
-					if (!$ok) {
-						// already unreadable (left from before this sweep existed): it stays as it is
-						continue;
+					$id = json_encode([$ref, $it['rec'] ?: ($it['ref'] ?? 0), (string)$k, $v]);
+					if (!array_key_exists($id, $seen)) {
+						$seen[$id] = isset($owned['wraps'][$ref]) ? $this->underOwnKey($v, $dek[$ref] ?? null, $open, $wrap !== null) : $value($v);
 					}
-					if ($nv !== null && $nv !== $v) {
-						$data[$k] = $nv;
-						$vc++;
+					$new = $seen[$id];
+					if ($new === null) {
+						// in a version or the undo history it was unreadable before: it stays as it is
+						if ($kind === 'items' && isset($dek[$ref]) === isset($owned['wraps'][$ref])) {
+							$failedIn[] = '#' . $it['id'] . ' (' . $k . ')';
+						}
+					} elseif ($new !== $v) {
+						$data[$k] = $new;
+						$n++;
 					}
 				}
-				if ($data) {
-					$out[$kind][] = ['ref' => $it['ref'], 'data' => $data];
+				if ($data !== []) {
+					$out[$kind][] = [$kind === 'items' ? 'id' : 'ref' => $it[$kind === 'items' ? 'id' : 'ref'], 'data' => $data];
 				}
 			}
 		}
-		$plan = $fail ? [] : $sweep->plan($uid, $out['vers'], $out['hist'], $histWraps);
-		return ['records' => $rc, 'values' => $vc, 'fail' => $fail, 'failedIn' => $failedIn, 'pending' => ['records' => $pending, 'wraps' => $wraps, 'extra' => $plan]];
+		if ($failedIn !== []) {
+			return ['records' => 0, 'values' => 0, 'failedIn' => $failedIn];
+		}
+		try {
+			$r = $change->write($uid, $out + ['wraps' => $wraps, 'settings' => $settings, 'stamp' => $owned['stamp']]);
+		} catch (KeyChangedException $e) {
+			throw new \RuntimeException('Something was saved while the values were worked out. Nothing was written; run it again.');
+		}
+		return ['records' => $r, 'values' => $n, 'failedIn' => []];
 	}
 
-	/** Write every record and the key settings together, or none of them. */
-	private function commit(array $pending, callable $settings): void {
-		$db = \OCP\Server::get(\OCP\IDBConnection::class);
-		$db->beginTransaction();
-		try {
-			foreach ($pending['records'] as [$r, $json]) {
-				$r->setData($json);
-				$this->records->update($r);
-			}
-			\OCP\Server::get(SecretSweep::class)->write($pending['extra'] ?? []);
-			foreach ($pending['wraps'] as [$c, $newWrap]) {
-				$c->setKeyWrap($newWrap === '' ? null : $newWrap);
-				$this->collections->update($c);
-				if ($newWrap === '') {
-					// no key of its own any more: the shares' wrapped copies of it go too
-					$sm = \OCP\Server::get(\OCA\RegiBase\Db\ShareMapper::class);
-					foreach ($sm->findForCollection((int)$c->getId()) as $sh) {
-						$sh->setEncKey(null);
-						$sh->setEncSalt(null);
-						$sm->update($sh);
-					}
-				}
-			}
-			$settings();
-			$db->commit();
-		} catch (\Throwable $e) {
-			$db->rollBack();
-			throw $e;
+	/**
+	 * A value of a collection with a key of its own. In its versions and undo history it can
+	 * still be under the master key, from before the collection got its key (review, second look).
+	 */
+	private function underOwnKey(string $v, ?string $dek, ?callable $open, bool $stays): ?string {
+		if ($dek === null) {
+			return null;
 		}
+		$plain = $this->dec($dek, $v);
+		if ($plain !== null && $this->isEnc($v)) {
+			return $stays ? $v : $plain;
+		}
+		$plain ??= $open !== null ? $open($v) : null;
+		return $plain === null || !$stays ? $plain : $this->enc($dek, $plain);
+	}
+
+	/** Count what is not as it should be. Nothing is changed and no value is shown. */
+	private function check(InputInterface $input, OutputInterface $output, string $uid, bool $enabled, string $salt, string $verifier, int $iter): int {
+		$opens = null;
+		$pw = (string)($input->getOption('password') ?? '');
+		$pw = $pw !== '' ? $pw : (string)getenv('REGIBASE_PASSWORD');
+		$sweep = \OCP\Server::get(SecretSweep::class);
+		if ($pw !== '' && $enabled) {
+			$key = Kdf::derive($pw, $salt, $iter);
+			if (!$this->isEnc($verifier) || $this->dec($key, $verifier) !== 'regibase-ok') {
+				$output->writeln('<error>Wrong current master key.</error>');
+				return 1;
+			}
+			$wraps = $sweep->owned($uid)['wraps'];
+			$opens = function (string $v, $cid) use ($key, $wraps): bool {
+				$raw = isset($wraps[$cid]) ? $this->dec($key, $wraps[$cid]) : null;
+				$k = isset($wraps[$cid]) ? base64_decode((string)$raw, true) : $key;
+				return is_string($k) && strlen($k) === 32 && $this->dec($k, $v) !== null;
+			};
+		} elseif (!$enabled) {
+			$opens = static fn (): bool => false;   // no key at all: nothing encrypted can be opened
+		}
+		$bad = 0;
+		$output->writeln('Secret values of ' . $uid . ' (counts only; nothing is changed):');
+		foreach ($sweep->inspect($uid, $enabled, $opens) as $where => $c) {
+			$output->writeln(sprintf('  %-22s plain text: %d   not opened by the key: %s   secret in the reading: %d', $where, $c['plain'], $opens === null ? '?' : $c['unopened'], $c['reading']));
+			$bad += $c['plain'] + $c['unopened'] + $c['reading'];
+		}
+		$output->writeln('Rows whose record or collection is gone (all users):');
+		foreach ($sweep->orphans() as $where => $n) {
+			$output->writeln(sprintf('  %-22s %d', $where, $n));
+		}
+		if ($opens === null) {
+			$output->writeln('<comment>Give --password (or REGIBASE_PASSWORD) to count the values the key does not open.</comment>');
+		}
+		$output->writeln($bad === 0 ? '<info>Nothing found.</info>' : '<comment>' . $bad . ' found.</comment>');
+		return 0;
 	}
 
 	private function askPassword(InputInterface $input, OutputInterface $output, string $opt, string $env, string $label): string {

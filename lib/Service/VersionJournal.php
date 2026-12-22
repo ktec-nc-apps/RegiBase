@@ -43,6 +43,15 @@ class VersionJournal {
 		$this->suspended = $on;
 	}
 
+	public function suspended(): bool {
+		return $this->suspended;
+	}
+
+	/** What was begun was not written after all (a rollback): the version is looked up again. */
+	public function forget(): void {
+		$this->open = [];
+	}
+
 	private function uid(): ?string {
 		$u = $this->userSession->getUser();
 		return $u ? $u->getUID() : null;

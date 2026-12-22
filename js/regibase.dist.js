@@ -79,6 +79,7 @@
   // Per-shared-collection decryption keys (owner's key, unwrapped with the share
   // password). Held in memory only, keyed by collection id. Never reactive/persisted.
   let sharedKeys = {};
+  let sharedKeyIds = {};   // and the name of each, as the server gave it with the share
   // The owner's side: a collection's own key, opened from its key_wrap with the master key.
   let collKeys = {};
   // Collection ids whose share password has been unlocked this session.
@@ -107,7 +108,7 @@
     if (res.status === 401) { try { sessionStorage.removeItem('rb-session'); } catch (e) { /* ignore */ } if (rootProxy) rootProxy.authenticated = false; throw new Error('unauthorized'); }
     const ct = res.headers.get('content-type') || '';
     const body = ct.includes('json') ? await res.json() : await res.text();
-    if (!res.ok) { const err = new Error((body && body.error) || res.statusText); err.status = res.status; err.code = body && body.code; throw err; }
+    if (!res.ok) { const err = new Error((body && body.error) || res.statusText); err.status = res.status; err.code = body && body.code; err.values = body && body.values; throw err; }
     return body;
   }
 
@@ -269,6 +270,24 @@
     async checkVerifier(key, verifier) {
       if (!this.isEnc(verifier)) return false;
       try { return (await this.decrypt(key, verifier)) === 'regibase-ok'; } catch (e) { return false; }
+    },
+    // The name the server knows a master key by (KeyStore::nameOf): sent with what is encrypted
+    // with it, so a value under a key that was changed meanwhile is refused, not stored.
+    async keyName(salt, verifier) {
+      const h = new Uint8Array(await crypto.subtle.digest('SHA-256', this.te.encode(salt + '|' + verifier)));
+      return 'm' + Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
+    },
+    /**
+     * The same value of the same record gets the same ciphertext wherever it is kept (record,
+     * versions, undo history), in one change of the key: undo tells by it what was changed since.
+     * tf(value) -> new value; may throw.
+     */
+    sameForSame(tf, seen) {
+      return async (it, k, v) => {
+        const id = JSON.stringify([it.collection, it.rec || it.ref || it.id, k, v]);
+        if (!seen.has(id)) seen.set(id, await tf(v));
+        return seen.get(id);
+      };
     },
     // A key of a collection's own, made when it is first shared with its secrets.
     async newKey() { return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']); },
@@ -8330,7 +8349,7 @@ return function render(_ctx, _cache) {
         authenticated: null,
         collections: [], current: null, records: [], search: '', searchRegex: false, searchBad: false, showRegexHelp: false, regexHelpPage: 1, replaceOn: false, replaceWith: '', replaceBusy: false,
         sidebarOpen: false, modal: null, folderAsk: { open: false }, pendingCreate: null,
-        form: {}, editingRecordId: null, reveal: {}, formBaseline: '',
+        form: {}, editingRecordId: null, editingKey: '', recordsKey: '', reveal: {}, formBaseline: '',
         templates: [], templatesLoading: false, schemaFields: [],
         schemaMode: 'collection',
         tplEdit: { row_id: null, key: null, builtin_key: null, name: '', icon: '', color: '', description: '', busy: false },
@@ -8970,7 +8989,7 @@ return function render(_ctx, _cache) {
           this.languages = s.languages || [];
           if (s.language && s.language !== 'auto') await this.applyLanguage(s.language);
           this.deviceTag = s.device_tag || '';
-          this.enc = { enabled: !!s.enc_enabled, unlocked: false, salt: s.enc_salt || '', verifier: s.enc_verifier || '', iter: Number(s.enc_kdf_iter) || rbcrypto.KDF_LEGACY };
+          this.enc = { enabled: !!s.enc_enabled, unlocked: false, salt: s.enc_salt || '', verifier: s.enc_verifier || '', iter: Number(s.enc_kdf_iter) || rbcrypto.KDF_LEGACY, id: s.enc_key_id || '' };
           if (this.enc.enabled) await this.tryAutoUnlock();
           // a raw key an older version left in localStorage goes, whatever the state (review, second look)
           else { try { localStorage.removeItem(this.lsKey()); } catch (e) { /* ignore */ } }
@@ -9269,6 +9288,7 @@ return function render(_ctx, _cache) {
         // B's fields (review J5).
         const cid = this.current.id;
         const seq = (this.recSeq = (this.recSeq || 0) + 1);
+        const under = this.keyIdFor(this.current);   // the key their secret values are under, as far as this page knows
         let got;
         try {
           got = await api('collections/' + cid + '/records' + qs);
@@ -9280,7 +9300,7 @@ return function render(_ctx, _cache) {
         }
         if (seq !== this.recSeq || !this.current || this.current.id !== cid) return;
         this.searchBad = false;
-        this.records = got;
+        this.records = got; this.recordsKey = under;
         this.renderLimit = 200;
         this.refreshUndo();
         // encrypt any import-left plaintext secrets in the background (no await)
@@ -10343,7 +10363,7 @@ return function render(_ctx, _cache) {
         this.forgetKey();
         return false;
       },
-      lockNow() { this.forgetKey(); encKey = null; sharedKeys = {}; collKeys = {}; sharedUnlocked = {}; this.secretUnlocked = {}; this.enc.unlocked = false; this.modal = null; this.openDecrypted = {}; },
+      lockNow() { this.forgetKey(); encKey = null; sharedKeys = {}; sharedKeyIds = {}; collKeys = {}; sharedUnlocked = {}; this.secretUnlocked = {}; this.enc.unlocked = false; this.modal = null; this.openDecrypted = {}; },
       async doUnlock() {
         this.unlockErr = '';
         try {
@@ -10363,19 +10383,40 @@ return function render(_ctx, _cache) {
         if (c.is_owner === false) return sharedKeys[c.id] || null;
         if (!this.enc.enabled || !encKey) return null;
         if (c.key_wrap) {
-          if (!collKeys[c.id]) {
-            try { collKeys[c.id] = await rbcrypto.importKeyB64(await rbcrypto.decrypt(encKey, c.key_wrap)); } catch (e) { return null; }
+          // kept by its name too: a key taken away and made again is another key
+          const has = collKeys[c.id];
+          if (!has || has.id !== c.key_id) {
+            try { collKeys[c.id] = { id: c.key_id, key: await rbcrypto.importKeyB64(await rbcrypto.decrypt(encKey, c.key_wrap)) }; } catch (e) { return null; }
           }
-          return collKeys[c.id];
+          return collKeys[c.id].key;
         }
         return encKey;
+      },
+      // The name of the key this page encrypts the collection's secrets with, sent as _key.
+      keyIdFor(c) {
+        if (!c) return '';
+        if (c.is_owner === false) return (sharedKeys[c.id] && sharedKeyIds[c.id]) || c.key_id || '';
+        // a page opened before there was a key has none, whatever the collection has got since
+        return c.key_wrap && this.enc.enabled ? (c.key_id || '') : (this.enc.id || '');
+      },
+      // After a change of the keys: the collections as they are now (their key and its name),
+      // or the next save would be refused as made with another key.
+      async reloadKeys() {
+        await this.loadCollections();
+        if (this.current && this.current.id) { try { this.current = await api('collections/' + this.current.id); } catch (e) { /* the list is enough */ } await this.loadRecords(); }
       },
       async encryptData(data) {
         if (!this.current) return data;
         // shared-in collection: encrypted with the collection key given with the share,
         // so the owner can read it too.
         const key = await this.keyFor(this.current);
-        if (!key) return data;
+        if (!key) {
+          // unlocked, but the collection's own key does not open (the master key was changed
+          // elsewhere): what is typed would go out in plain text
+          if (this.current.is_owner !== false && this.enc.enabled && this.enc.unlocked
+            && this.current.fields.some((f) => f.secret && data[f.key] != null && data[f.key] !== '' && !rbcrypto.isEnc(data[f.key]))) throw new Error(T('Please reload the page and try again.'));
+          return data;
+        }
         const out = { ...data };
         for (const f of this.current.fields) {
           if (f.secret && out[f.key] != null && out[f.key] !== '' && !rbcrypto.isEnc(out[f.key])) {
@@ -10423,9 +10464,9 @@ return function render(_ctx, _cache) {
               return { wrap: null, dek, values: async (v) => (rbcrypto.isEnc(v) ? rbcrypto.decrypt(dek, v) : v) };
             },
             (v) => rbcrypto.decrypt(key, v));
-          this.forgetKey(); encKey = null; sharedKeys = {}; collKeys = {}; sharedUnlocked = {}; this.secretUnlocked = {}; this.openDecrypted = {};
-          this.enc = { enabled: false, unlocked: false, salt: '', verifier: '', iter: rbcrypto.KDF_LEGACY };
-          if (this.current) await this.loadRecords();
+          this.forgetKey(); encKey = null; sharedKeys = {}; sharedKeyIds = {}; collKeys = {}; sharedUnlocked = {}; this.secretUnlocked = {}; this.openDecrypted = {};
+          this.enc = { enabled: false, unlocked: false, salt: '', verifier: '', iter: rbcrypto.KDF_LEGACY, id: 'none' };
+          await this.reloadKeys();
           this.modal = null; this.showToast(T('Master key removed (secret fields are now plain text)'));
         } catch (e) { this.encForm.err = T('Failed') + ': ' + (e.message || e); }
         finally { this.encForm.busy = false; }
@@ -10463,6 +10504,7 @@ return function render(_ctx, _cache) {
           const p = await fromMaster(v);
           return perColl[cid] ? p : rbcrypto.encrypt(collDek[cid], p);
         };
+        const seen = new Map();
         // the records, then the same values kept in their versions and the undo history (review P9, K12)
         const lists = [['items', 'id', items, '#'], ['vers', 'ref', [], 'v'], ['hist', 'ref', [], 'h']];
         const total = lists.reduce((n, [name]) => n + (r[name] || []).length, 0);
@@ -10472,10 +10514,11 @@ return function render(_ctx, _cache) {
             const data = {}; let changed = false;
             const tf = wraps[it.collection] ? (mark === '#' ? perColl[it.collection] : inColl(it.collection)) : transform;
             if (!tf) { done++; continue; }   // values under the collection's own key stay as they are
+            const same = rbcrypto.sameForSame(tf, seen);
             for (const k of Object.keys(it.data || {})) {
               const v = it.data[k];
               let nv;
-              try { nv = await tf(v); } catch (e) { nv = null; }
+              try { nv = await same(it, k, v); } catch (e) { nv = null; }
               // A record value that will not open stops everything. One in a version or the undo
               // history is already unreadable (left from before this sweep existed): it stays as it is.
               if (nv == null) { if (mark === '#') failed.push(mark + it[idKey] + ' (' + k + ')'); continue; }
@@ -10489,8 +10532,8 @@ return function render(_ctx, _cache) {
           throw new Error(TN('{n} value(s) could not be decrypted, so nothing was changed: {list}', failed.length, '{n} value could not be decrypted, so nothing was changed: {list}', '{n} values could not be decrypted, so nothing was changed: {list}', { list: failed.slice(0, 20).join(', ') + (failed.length > 20 ? ' …' : '') }));
         }
         const all = Object.keys(collWraps).length ? { ...settings, coll_wraps: collWraps } : settings;
-        // the key the values were read under must still be the stored one (review, second look)
-        await api('secrets/rekey', { method: 'POST', body: JSON.stringify({ items, vers: lists[1][2], hist: lists[2][2], settings: all, expect_verifier: this.enc.verifier || '' }) });
+        // the stamp: nothing may have been saved, and no key changed, since the values were read
+        await api('secrets/rekey', { method: 'POST', body: JSON.stringify({ items, vers: lists[1][2], hist: lists[2][2], settings: all, stamp: r.stamp || '' }) });
         return items.length;
       },
       async collectSecretPlans() {
@@ -10519,7 +10562,8 @@ return function render(_ctx, _cache) {
           // Every plain secret is encrypted and the key settings saved in one go.
           await this.rekeyAll(async (v) => (rbcrypto.isEnc(v) ? v : rbcrypto.encrypt(key, String(v))),
             { enc_enabled: true, enc_salt: salt, enc_verifier: verifier, enc_kdf_iter: iter });
-          encKey = key; this.enc = { enabled: true, unlocked: true, salt, verifier, iter };
+          encKey = key; this.enc = { enabled: true, unlocked: true, salt, verifier, iter, id: await rbcrypto.keyName(salt, verifier) };
+          await this.reloadKeys();
           if (this.encForm.remember) await this.rememberKey(key); else this.forgetKey();
           this.modal = null; this.showToast(T('Encryption enabled'));
         } catch (e) { this.encForm.err = T('Failed') + ': ' + (e.message || e); }
@@ -10548,44 +10592,65 @@ return function render(_ctx, _cache) {
             },
             (v) => rbcrypto.decrypt(oldKey, v));
           const wasRemembered = this.hasRemembered();
-          encKey = newKey; this.enc.salt = newSalt; this.enc.verifier = newVerifier; this.enc.iter = newIter;
+          encKey = newKey; this.enc.salt = newSalt; this.enc.verifier = newVerifier; this.enc.iter = newIter; this.enc.id = await rbcrypto.keyName(newSalt, newVerifier);
+          await this.reloadKeys();
           if (wasRemembered) await this.rememberKey(newKey);
           this.modal = null; this.showToast(T('Master key changed'));
         } catch (e) { this.encForm.err = T('Failed') + ': ' + (e.message || e); }
         finally { this.encForm.busy = false; }
       },
-      // Sweep every collection and encrypt any secret-field value still saved as
-      // plain text (e.g. imported server-side, or secreted after the fact).
       // Silently encrypt any secret-field value in the current collection that is
       // still stored as plain text (e.g. written by a server-side import: CSV/JSON,
       // Tables, Contacts, occ). Runs on load while encryption is unlocked, so no
-      // manual "re-encrypt" action is needed. The checkbox-toggle case (secret
-      // turned on/off in the collection editor) is handled in commitSchema.
+      // manual "re-encrypt" action is needed.
       async autoEncryptCurrent() {
-        if (!this.current || this.current.is_owner === false) return;
-        const ck = await this.keyFor(this.current);
-        if (!ck) return;
-        const sk = (this.current.fields || []).filter((f) => f.secret).map((f) => f.key);
-        if (!sk.length) return;
-        // One at a time, and on the record as it is NOW: it used to write back the data
-        // read when the list loaded, over an edit saved meanwhile (review J13).
-        if (this.autoEncBusy) return;
-        if (!this.records.some((r) => r && r.data && sk.some((k) => r.data[k] != null && r.data[k] !== '' && !rbcrypto.isEnc(r.data[k])))) return;
+        const c = this.current;
+        if (!c || c.is_owner === false || this.autoEncBusy) return;
+        const sk = (c.fields || []).filter((f) => f.secret).map((f) => f.key);
+        if (!sk.length || !this.records.some((r) => r && r.data && sk.some((k) => r.data[k] != null && r.data[k] !== '' && !rbcrypto.isEnc(r.data[k])))) return;
         this.autoEncBusy = true;
         let n = 0;
-        try {
-        for (const r0 of this.records) {
-          if (!r0 || !r0.data || !sk.some((k) => r0.data[k] != null && r0.data[k] !== '' && !rbcrypto.isEnc(r0.data[k]))) continue;
-          let r;
-          try { r = await api('records/' + r0.id); } catch (e) { continue; }
-          if (!r || !r.data) continue;
-          const data = { ...r.data }; let changed = false;
-          for (const k of sk) { const v = data[k]; if (v != null && v !== '' && !rbcrypto.isEnc(v)) { data[k] = await rbcrypto.encrypt(ck, String(v)); changed = true; } }
-          if (changed) { try { await api('records/' + r.id, { method: 'PUT', body: JSON.stringify({ data, _noHistory: true, _base: r.updated_at || '' }) }); r0.data = data; n++; } catch (e) { /* leave plaintext; will retry next load */ } }
-        }
-        } finally { this.autoEncBusy = false; }
-        if (n) this.showToast(TN('Encrypted {n} record(s)', n, 'Encrypted {n} record', 'Encrypted {n} records'));
+        try { n = await this.sealCollection(c, true); } catch (e) { /* stays as it is; tried again at the next load */ }
+        finally { this.autoEncBusy = false; }
+        if (!n) return;
+        if (this.current && this.current.id === c.id) await this.loadRecords();
+        this.showToast(TN('Encrypted {n} record(s)', n, 'Encrypted {n} record', 'Encrypted {n} records'));
       },
+      // Everything secret in one collection that is still plain text, encrypted in one go: the
+      // records, and what their versions and the undo history keep of them (the plain text used
+      // to stay there). Written only if nothing was saved meanwhile; then it is read again, once.
+      // fresh: only when a record has a plain value (asked for on every load).
+      async sealCollection(c, fresh) {
+        const key = await this.keyFor(c);
+        if (!key || c.is_owner === false) return 0;
+        for (let turn = 0; ; turn++) {
+          const r = await api('secrets/owned?collection=' + c.id + (fresh ? '&fresh=1' : ''));
+          if ((r.key_id || '') !== this.keyIdFor(c)) throw new Error(T('Please reload the page and try again.'));
+          const same = rbcrypto.sameForSame((v) => rbcrypto.encrypt(key, String(v)), new Map());
+          const out = {};
+          for (const [name, id] of [['items', 'id'], ['vers', 'ref'], ['hist', 'ref']]) {
+            out[name] = [];
+            for (const it of (r[name] || [])) {
+              const data = {};
+              for (const k of Object.keys(it.data || {})) if (!rbcrypto.isEnc(it.data[k])) data[k] = await same(it, k, it.data[k]);
+              if (Object.keys(data).length) out[name].push({ [id]: it[id], data });
+            }
+          }
+          if (!out.items.length && !out.vers.length && !out.hist.length) return 0;
+          try {
+            await api('secrets/rekey', { method: 'POST', body: JSON.stringify({ ...out, collection: c.id, fresh: !!fresh, settings: {}, stamp: r.stamp || '' }) });
+            return out.items.length || 1;
+          } catch (e) { if (e.code !== 'key_changed' || turn) throw e; }
+        }
+      },
+      // After a save that put an encrypted value over a plain one: the plain one is in the history now.
+      async sealAfter(old, fields) {
+        if (!old || !(fields || []).some((f) => f.secret && old[f.key] != null && old[f.key] !== '' && !rbcrypto.isEnc(old[f.key]))) return;
+        try { await this.sealCollection(this.current, false); } catch (e) { /* the save itself is done */ }
+      },
+      // A name for a group of changes undone together, never used before (the counter starts
+      // again with every load of the page, and two groups of one name were undone as one).
+      newGrp(kind, cid) { return kind + '-' + cid + '-' + Date.now().toString(36) + '-' + (this.uidCounter++); },
       async saveSettings() {
         try {
           const s = await api('settings', { method: 'PUT', body: JSON.stringify({ files_folder: this.settingsForm.files_folder, theme: this.settingsForm.theme, language: this.settingsForm.language, map_provider: this.settingsForm.map_provider, undo_limit: this.settingsForm.undo_limit, version_keep: this.settingsForm.version_keep, version_when: this.settingsForm.version_when, record_placement: this.settingsForm.record_placement, ai_width: clampAiWidth(this.settingsForm.aiWidthW, this.settingsForm.aiWidthU) }) });
@@ -10622,7 +10687,7 @@ return function render(_ctx, _cache) {
         this.busy = true;
         try {
           const r = await api('collections/' + cid + '/sessions/' + v.id + '/restore', { method: 'POST' });
-          this.showToast(T('Put back: {n} records', { n: r.records || 0 }));
+          this.showToast(T('Put back: {n} records', { n: r.records || 0 }) + (r.kept ? ' ' + T('Left in the other collection because they were changed after the move: {n}', { n: r.kept }) : ''), r.kept ? 6000 : 0);
           await this.afterUndo(cid);
           await this.loadSessVersions();
         } catch (e) { alert(T('Failed') + ': ' + (e.message || e)); }
@@ -10647,6 +10712,8 @@ return function render(_ctx, _cache) {
         if (r.refused_reason === 'forbidden') return T('Could not undo: you can no longer change this collection (the share was changed, or editing is locked).');
         return T('Could not undo this change.');
       },
+      /** Records an undo left alone, because somebody else has changed them since. */
+      undoKeptText(r) { return r && r.kept ? T('Kept because somebody else changed them later: {n}', { n: r.kept }) : ''; },
       /** The collections an undo brought back, or made, to put the records into. */
       undoRecoveredText(r) {
         return (r.recovered || []).map((x) => x.how === 'created'
@@ -10672,8 +10739,8 @@ return function render(_ctx, _cache) {
             return;
           }
           if (!r || !r.undone) { this.undoTop = null; this.showToast(T('Nothing to undo')); return; }
-          const back = this.undoRecoveredText(r);
-          this.showToast(T('Undone: {what}', { what: r.summary || '' }) + (back ? ' ' + back : ''), back ? 6000 : 0);
+          const back = this.undoRecoveredText(r); const kept = this.undoKeptText(r);
+          this.showToast(T('Undone: {what}', { what: r.summary || '' }) + (back ? ' ' + back : '') + (kept ? ' ' + kept : ''), back || kept ? 6000 : 0);
           await this.afterUndo(cid);
           if (back) await this.loadCollections();
         } catch (e) { alert(T('Failed') + ': ' + (e.message || e)); }
@@ -10689,7 +10756,7 @@ return function render(_ctx, _cache) {
           const r = await api('history/undo', { method: 'POST', body: JSON.stringify({ collection: cid, downTo: h.id }) });
           const back = r ? this.undoRecoveredText(r) : '';
           this.showToast(TN('Reverted {n} change(s)', (r && r.undone) || 0, 'Reverted {n} change', 'Reverted {n} changes')
-            + (back ? ' ' + back : '') + (r && r.refused ? ' ' + this.undoRefusedText(r) : ''), (r && r.refused) || back ? 6000 : 0);
+            + (back ? ' ' + back : '') + (r && r.refused ? ' ' + this.undoRefusedText(r) : '') + (r && r.kept ? ' ' + this.undoKeptText(r) : ''), (r && (r.refused || r.kept)) || back ? 6000 : 0);
           await this.afterUndo(cid);
           if (back) await this.loadCollections();
         } catch (e) { alert(T('Failed') + ': ' + (e.message || e)); }
@@ -10901,7 +10968,7 @@ return function render(_ctx, _cache) {
         this.languages = s.languages || this.languages;
         await this.applyLanguage(s.language || 'auto');
         this.applyTheme();
-        this.enc = { enabled: !!s.enc_enabled, unlocked: false, salt: s.enc_salt || '', verifier: s.enc_verifier || '', iter: Number(s.enc_kdf_iter) || rbcrypto.KDF_LEGACY };
+        this.enc = { enabled: !!s.enc_enabled, unlocked: false, salt: s.enc_salt || '', verifier: s.enc_verifier || '', iter: Number(s.enc_kdf_iter) || rbcrypto.KDF_LEGACY, id: s.enc_key_id || '' };
         this.templates = []; // re-fetched lazily when the New collection picker next opens
         this.current = null; this.records = []; this.clearSelection();
         await this.loadCollections();
@@ -11130,14 +11197,16 @@ return function render(_ctx, _cache) {
         if (c.key_wrap) { const k = await this.keyFor(c); if (!k) throw new Error(T('The collection key could not be opened.')); return k; }
         const dek = await rbcrypto.newKey();
         const wrap = await rbcrypto.encrypt(encKey, await rbcrypto.exportKeyB64(dek));
-        const r = await api('secrets/owned');
+        const r = await api('secrets/owned?collection=' + c.id);
+        if ((r.key_id || '') !== this.keyIdFor(c)) throw new Error(T('Please reload the page and try again.'));
+        const same = rbcrypto.sameForSame(async (v) => rbcrypto.encrypt(dek, rbcrypto.isEnc(v) ? await rbcrypto.decrypt(encKey, v) : String(v)), new Map());
         const items = []; const failed = [];
         for (const it of (r.items || [])) {
           if (Number(it.collection) !== Number(c.id)) continue;
           const data = {};
           for (const k of Object.keys(it.data || {})) {
             const v = it.data[k]; let nv = null;
-            try { nv = await rbcrypto.encrypt(dek, rbcrypto.isEnc(v) ? await rbcrypto.decrypt(encKey, v) : String(v)); } catch (e) { nv = null; }
+            try { nv = await same(it, k, v); } catch (e) { nv = null; }
             if (nv == null) { failed.push('#' + it.id + ' (' + k + ')'); continue; }
             data[k] = nv;
           }
@@ -11154,14 +11223,17 @@ return function render(_ctx, _cache) {
             const data = {}; let changed = false;
             for (const k of Object.keys(it.data || {})) {
               const v = it.data[k];
-              try { data[k] = await rbcrypto.encrypt(dek, rbcrypto.isEnc(v) ? await rbcrypto.decrypt(encKey, v) : String(v)); changed = true; } catch (e) { /* left as it is */ }
+              try { data[k] = await same(it, k, v); changed = true; } catch (e) { /* left as it is */ }
             }
             if (changed) side[name].push({ ref: it.ref, data });
           }
         }
-        await api('secrets/rekey', { method: 'POST', body: JSON.stringify({ items, vers: side.vers, hist: side.hist, settings: { coll_wraps: { [c.id]: wrap } }, expect_verifier: this.enc.verifier || '' }) });
-        c.key_wrap = wrap; collKeys[c.id] = dek;
-        const inList = (this.collections || []).find((x) => x.id === c.id); if (inList) inList.key_wrap = wrap;
+        await api('secrets/rekey', { method: 'POST', body: JSON.stringify({ items, vers: side.vers, hist: side.hist, collection: c.id, settings: { coll_wraps: { [c.id]: wrap } }, stamp: r.stamp || '' }) });
+        const now = await api('collections/' + c.id);   // the server has given the key its name
+        if (now.key_wrap !== wrap) throw new Error(T('Please reload the page and try again.'));
+        c.key_wrap = wrap; c.key_id = now.key_id; collKeys[c.id] = { id: now.key_id, key: dek };
+        const inList = (this.collections || []).find((x) => x.id === c.id); if (inList) { inList.key_wrap = wrap; inList.key_id = now.key_id; }
+        if (this.current && this.current.id === c.id) { this.current.key_wrap = wrap; this.current.key_id = now.key_id; await this.loadRecords(); }
         return dek;
       },
       // The collection key wrapped with a share password, for one share.
@@ -11169,7 +11241,7 @@ return function render(_ctx, _cache) {
         const dek = await this.ensureCollKey(this.current);
         const encSalt = rbcrypto.randSaltB64();
         const wk = await rbcrypto.deriveKey(pw, encSalt);
-        return { enc_key: await rbcrypto.encrypt(wk, await rbcrypto.exportKeyB64(dek)), enc_salt: encSalt };
+        return { enc_key: await rbcrypto.encrypt(wk, await rbcrypto.exportKeyB64(dek)), enc_salt: encSalt, _key: this.keyIdFor(this.current) };
       },
       async addShare() {
         const sp = this.sharePanel;
@@ -11254,7 +11326,7 @@ return function render(_ctx, _cache) {
             try {
               const wrapKey = await rbcrypto.deriveKey(su.password, res.enc_salt);
               const raw = await rbcrypto.decrypt(wrapKey, res.enc_key);
-              sharedKeys[su.cid] = await rbcrypto.importKeyB64(raw);
+              sharedKeys[su.cid] = await rbcrypto.importKeyB64(raw); sharedKeyIds[su.cid] = res.key_id || '';
             } catch (e) { /* secrets stay masked if unwrap fails */ }
           }
           const next = su.next;
@@ -11852,7 +11924,7 @@ return function render(_ctx, _cache) {
               else if (CHOICE_TYPES.includes(to)) { const opts = selOpt[nf.key] || []; const parts = (to === 'checkbox') ? String(v).split(', ').map((s) => s.trim()).filter(Boolean) : [v]; for (const p of parts) { if (!opts.includes(p)) (selectExtra[nf.key] = selectExtra[nf.key] || new Set()).add(p); } }
             }
           }
-          if (dirty) changed.push({ id: r.id, data });
+          if (dirty) changed.push({ id: r.id, data, was: r.data, base: r.updated_at || '' });
         }
         if (needUnlock) { alert(T('Turning off Secret requires unlocking encryption first. Unlock it in Settings and try again.')); return; }
         // keep out-of-range values by adding them to the choices — never silently drop
@@ -11885,15 +11957,31 @@ return function render(_ctx, _cache) {
       async commitSchema(newFields, changed) {
         // One undo group so the whole schema save (record migrations + field change)
         // reverts as a single Undo step.
-        const grp = 'schema-' + this.current.id + '-' + (this.uidCounter++);
+        const grp = this.newGrp('schema', this.current.id);
         // Fields being removed or changing type: their values are taken out below, so the
         // server must not hold them as required meanwhile.
         const typeNow = new Map(newFields.map((f) => [f.key, f.type]));
         const released = (this.current.fields || []).filter((f) => f.required && typeNow.get(f.key) !== f.type).map((f) => f.key);
-        try { for (const cr of changed) await api('records/' + cr.id, { method: 'PUT', body: JSON.stringify({ data: cr.data, _undoGroup: grp, _released: released }) }); }
-        catch (e) { alert(T('Failed') + ': ' + (e.message || e)); return false; }
+        const cid = this.current.id; const _key = this.keyIdFor(this.current); const done = [];
+        const wasOpen = new Set((this.current.fields || []).filter((f) => !f.secret).map((f) => f.key));
+        const madeSecret = newFields.some((f) => f.secret && wasOpen.has(f.key));
+        const put = (id, data, base) => api('records/' + id, { method: 'PUT', body: JSON.stringify({ data, _key, _base: base, _undoGroup: grp, _released: released }) });
+        try {
+          // somebody saved one of them since they were read: found out before any is written
+          if (changed.length) {
+            const now = new Map((await api('collections/' + cid + '/records')).map((r) => [r.id, r.updated_at || '']));
+            if (changed.some((cr) => now.has(cr.id) && now.get(cr.id) !== cr.base)) throw new Error(T('Somebody else saved this record after you opened it.'));
+          }
+          for (const cr of changed) { const r = await put(cr.id, cr.data, cr.base); done.push([cr, r.updated_at || '']); }
+        } catch (e) {
+          // the fields stay as they are, so what was already written goes back to what it was
+          for (const [cr, base] of done) { try { await put(cr.id, cr.was, base); } catch (e2) { /* it is in the snapshots */ } }
+          alert(T('Failed') + ': ' + (e.message || e)); await this.loadRecords(); return false;
+        }
         const c = await api('collections/' + this.current.id + '/fields', { method: 'PUT', body: JSON.stringify({ fields: newFields, _undoGroup: grp }) });
         this.current = c; this.modal = null; this.schemaPlan = null; this.schemaAck = false;
+        // what the field held before is in the versions and the history as plain text
+        if (madeSecret) { try { await this.sealCollection(c, false); } catch (e) { alert(T('Failed') + ': ' + (e.message || e)); } }
         await this.loadRecords(); this.showToast(T('Fields updated'));
         return true;
       },
@@ -11927,6 +12015,7 @@ return function render(_ctx, _cache) {
         this.form = {}; this.reveal = {}; this.editingRecordId = rec.id; this.editingOrig = rec.data; this.editBroken = {};
         this.editingBase = rec.updated_at || '';   // when it was opened: another save since then is not overwritten unasked (review J18)
         this.editingCollectionId = this.current ? this.current.id : null;
+        this.editingKey = this.recordsKey || '';
         for (const f of this.current.fields) {
           // masked secrets in a shared collection: leave the field blank & read-only,
           // the original ciphertext is preserved on save (see saveRecord)
@@ -11999,21 +12088,30 @@ return function render(_ctx, _cache) {
           const orig = this.editingOrig ? this.editingOrig[k] : undefined;
           if ((this.form[k] ?? '') === '' && orig != null && orig !== '') data[k] = orig;
         }
+        // a secret that was not touched stays the very value it is: nothing to encrypt again
+        if (this.editingRecordId) for (const f of this.current.fields) {
+          const orig = this.editingOrig ? this.editingOrig[f.key] : undefined;
+          if (f.secret && !changed[f.key] && rbcrypto.isEnc(orig)) data[f.key] = orig;
+        }
+        // values kept as they are come from before the key was changed here: they would not open again
+        if (this.editingRecordId && this.editingKey !== this.keyIdFor(this.current)) throw new Error(T('Please reload the page and try again.'));
         data = await this.encryptData(data);
+        const _key = this.keyIdFor(this.current); const orig0 = this.editingOrig; const fields0 = this.current.fields;
         if (this.editingRecordId) {
           try {
-            await api('records/' + this.editingRecordId, { method: 'PUT', body: JSON.stringify({ data, _base: this.editingBase }) });
+            await api('records/' + this.editingRecordId, { method: 'PUT', body: JSON.stringify({ data, _key, _base: this.editingBase }) });
           } catch (e) {
             if (e.code !== 'conflict') throw e;
             if (!confirm(T('Somebody else saved this record after you opened it.') + '\n' + T('Save yours anyway and replace their changes? Choose Cancel to keep your form open; close it and open the record again to see their changes.'))) return;
             // Against the record as it is now: a third save made while this question was
             // open is not overwritten without a word either (review J18).
             const latest = await api('records/' + this.editingRecordId);
-            await api('records/' + this.editingRecordId, { method: 'PUT', body: JSON.stringify({ data, _base: (latest && latest.updated_at) || '' }) });
+            await api('records/' + this.editingRecordId, { method: 'PUT', body: JSON.stringify({ data, _key, _base: (latest && latest.updated_at) || '' }) });
           }
+          if (encKey) await this.sealAfter(orig0, fields0);
           this.showToast(T('Updated'));
         }
-        else { await api('collections/' + this.current.id + '/records', { method: 'POST', body: JSON.stringify({ data }) }); this.showToast(T('Registered')); }
+        else { await api('collections/' + this.current.id + '/records', { method: 'POST', body: JSON.stringify({ data, _key }) }); this.showToast(T('Registered')); }
         this.modal = null; await this.loadRecords(); await this.loadCollections();
       },
       async deleteRecord(rec) {
@@ -12100,7 +12198,7 @@ return function render(_ctx, _cache) {
             while (next < spec.records.length) {
               const i = next++; const data = { ...spec.records[i] };
               if (key) for (const k of secretKeys) if (data[k]) data[k] = await rbcrypto.encrypt(key, String(data[k]));
-              await api('collections/' + coll.id + '/records', { method: 'POST', body: JSON.stringify({ data }) });
+              await api('collections/' + coll.id + '/records', { method: 'POST', body: JSON.stringify({ data, _key: this.keyIdFor({ ...coll, is_owner: true }) }) });
               this.pw.progress++;
             }
           };
@@ -12213,7 +12311,7 @@ return function render(_ctx, _cache) {
         if (st.busy || !plan || !this.current) return;
         if (this.enc.enabled && !this.enc.unlocked) { st.err = T('The master key is locked. Unlock it first, so the passwords can be encrypted.'); return; }
         const cid = this.current.id;
-        const grp = 'kprefresh-' + cid + '-' + (this.uidCounter++);   // the changes are undone as one step
+        const grp = this.newGrp('kprefresh', cid);   // the changes are undone as one step
         const gone = st.delGone ? plan.gone.map((g) => g.id) : [];
         st.busy = true; st.err = ''; st.progress = 0; st.total = plan.add.length + plan.update.length + (gone.length ? 1 : 0);
         const done = { add: 0, update: 0, del: 0 };
@@ -12222,8 +12320,9 @@ return function render(_ctx, _cache) {
           const coll = this.current; const key = await this.keyFor(coll);
           const secretKeys = (coll.fields || []).filter((f) => f.secret).map((f) => f.key);
           const enc = async (d) => { const o = { ...d }; if (key) for (const k of secretKeys) if (o[k] != null && o[k] !== '' && !rbcrypto.isEnc(o[k])) o[k] = await rbcrypto.encrypt(key, String(o[k])); return o; };
-          const jobs = plan.update.map((u) => async () => { await api('records/' + u.id, { method: 'PUT', body: JSON.stringify({ data: await enc(u.data), _undoGroup: grp }) }); done.update++; })
-            .concat(plan.add.map((a) => async () => { await api('collections/' + cid + '/records', { method: 'POST', body: JSON.stringify({ data: await enc(a) }) }); done.add++; }));
+          const _key = this.keyIdFor(coll); const baseOf = {}; for (const r of (st.recs || [])) baseOf[r.id] = r.updated_at;
+          const jobs = plan.update.map((u) => async () => { await api('records/' + u.id, { method: 'PUT', body: JSON.stringify({ data: await enc(u.data), _key, _undoGroup: grp, _base: baseOf[u.id] || '' }) }); done.update++; })
+            .concat(plan.add.map((a) => async () => { await api('collections/' + cid + '/records', { method: 'POST', body: JSON.stringify({ data: await enc(a), _key }) }); done.add++; }));
           let next = 0;
           const worker = async () => { while (next < jobs.length) { const j = jobs[next++]; await j(); st.progress++; } };
           await Promise.all([worker(), worker(), worker(), worker()]);
@@ -12232,7 +12331,8 @@ return function render(_ctx, _cache) {
           this.showToast(T('Refreshed from KeePass: {a} added, {u} updated, {d} deleted', { a: done.add, u: done.update, d: done.del }));
           this.pwr = { ...this.pwr, plan: null, recs: null, file: null, keyFile: null, busy: false }; this.modal = null;
         } catch (e) {
-          st.err = T('The refresh stopped') + ': ' + (e.message || e) + ' — ' + T('Done before it stopped: {a} added, {u} updated, {d} deleted', { a: done.add, u: done.update, d: done.del });
+          const msg = e && e.code === 'conflict' ? T('A record was changed in RegiBase after it was compared.') : (e.message || e);
+          st.err = T('The refresh stopped') + ': ' + msg + ' — ' + T('Done before it stopped: {a} added, {u} updated, {d} deleted', { a: done.add, u: done.update, d: done.del });
           st.busy = false;
           this.loadRecords();
         }
@@ -12243,7 +12343,7 @@ return function render(_ctx, _cache) {
         if (st.busy || !raw || !this.current || st.mode !== 'sync') return;
         if (this.enc.enabled && !this.enc.unlocked) { st.err = T('The master key is locked. Unlock it first, so the passwords can be encrypted.'); return; }
         const cid = this.current.id;
-        const grp = 'kpsync-' + cid + '-' + (this.uidCounter++);   // RegiBase's changes are undone as one step
+        const grp = this.newGrp('kpsync', cid);   // RegiBase's changes are undone as one step
         st.busy = true; st.err = ''; st.progress = 0;
         const done = { kp: 0, add: 0, update: 0, del: 0 }; let fileWritten = false;
         pwrRaw = null;   // the opened database is changed now: a second try needs a new comparison
@@ -12266,14 +12366,15 @@ return function render(_ctx, _cache) {
           const coll = this.current; const key = await this.keyFor(coll);
           const secretKeys = (coll.fields || []).filter((f) => f.secret).map((f) => f.key);
           const enc = async (d) => { const o = { ...d }; if (key) for (const k of secretKeys) if (o[k] != null && o[k] !== '' && !rbcrypto.isEnc(o[k])) o[k] = await rbcrypto.encrypt(key, String(o[k])); return o; };
+          const _key = this.keyIdFor(coll);
           const updatedAt = {}; for (const r of raw.ctx.records) updatedAt[r.id] = r.updated_at;
           const baseOf = {}; for (const r of raw.ctx.records) baseOf[r.id] = r.updated_at;
           const addedIds = new Array(applied.add.length);
           const jobs = applied.update.map((u) => async () => {
-            const res = await api('records/' + u.id, { method: 'PUT', body: JSON.stringify({ data: await enc(u.data), _undoGroup: grp, _base: baseOf[u.id] || '' }) });
+            const res = await api('records/' + u.id, { method: 'PUT', body: JSON.stringify({ data: await enc(u.data), _key, _undoGroup: grp, _base: baseOf[u.id] || '' }) });
             updatedAt[u.id] = res && res.updated_at; done.update++;
           }).concat(applied.add.map((a, i) => async () => {
-            const res = await api('collections/' + cid + '/records', { method: 'POST', body: JSON.stringify({ data: await enc(a.data) }) });
+            const res = await api('collections/' + cid + '/records', { method: 'POST', body: JSON.stringify({ data: await enc(a.data), _key }) });
             if (res && res.id != null) { addedIds[i] = res.id; updatedAt[res.id] = res.updated_at; }
             done.add++;
           }));
@@ -12291,7 +12392,7 @@ return function render(_ctx, _cache) {
           this.showToast(T('Synced with KeePass: {k} entries written to KeePass; in RegiBase {a} added, {u} updated, {d} deleted', { k: done.kp, a: done.add, u: done.update, d: done.del }));
           this.pwr = { ...this.pwr, plan: null, recs: null, file: null, keyFile: null, busy: false }; this.modal = null;
         } catch (e) {
-          const msg = e && e.status === 409 ? T('A record was changed in RegiBase after it was compared.') : (e.message || String(e));
+          const msg = e && e.code === 'conflict' ? T('A record was changed in RegiBase after it was compared.') : (e.message || String(e));
           st.err = T('The sync stopped') + ': ' + msg + (fileWritten ? ' — ' + T('The KeePass file was already written; RegiBase so far: {a} added, {u} updated, {d} deleted. Sync again to finish.', { a: done.add, u: done.update, d: done.del }) : '');
           st.busy = false; st.step = 1; st.plan = null;
           this.loadRecords();
@@ -12544,6 +12645,17 @@ return function render(_ctx, _cache) {
         const firstTa = target.fields.find((f) => f.type === 'textarea');
         this.xfer.appendTo = firstTa ? firstTa.key : '';
       },
+      // A move that would lose secret values (no secret field to go to) is asked about first; a copy says so.
+      async sendTransfer(body) {
+        let res;
+        try { res = await api('transfer', { method: 'POST', body: JSON.stringify(body) }); } catch (e) {
+          if (e.code !== 'secrets_left') throw e;
+          if (!confirm(T('Secret values that have no secret field to go to: {n}. Move anyway and lose them?', { n: e.values || 0 }))) return null;
+          return api('transfer', { method: 'POST', body: JSON.stringify({ ...body, dropSecrets: true }) });
+        }
+        if (res && res.secrets_left && body.mode === 'copy') alert(T('Secret values not copied, because they have no secret field to go to: {n}', { n: res.secrets_left }));
+        return res;
+      },
       async commitTransfer() {
         // Destination = a brand-new collection cloned from the source schema.
         if (this.xfer.targetId === '__newcoll__') {
@@ -12562,10 +12674,11 @@ return function render(_ctx, _cache) {
             }) });
             const mapping = {};
             this.current.fields.forEach((f) => (mapping[f.key] = f.key));
-            const res = await api('transfer', { method: 'POST', body: JSON.stringify({
+            const res = await this.sendTransfer({
               sourceCollectionId: this.current.id, targetCollectionId: coll.id,
               recordIds: this.xfer.recordIds, mode: this.xfer.mode, mapping,
-            }) });
+            });
+            if (!res) return;
             this.modal = null; this.clearSelection();
             await this.loadRecords(); await this.loadCollections();
             this.showToast(this.xfer.mode === 'move' ? TN('Moved {n} items to the new collection “{name}”', res.count, 'Moved {n} item to the new collection “{name}”', null, { name }) : TN('Copied {n} items to the new collection “{name}”', res.count, 'Copied {n} item to the new collection “{name}”', null, { name }));
@@ -12591,7 +12704,7 @@ return function render(_ctx, _cache) {
               mapping[sf.key] = v;
             }
           }
-          const res = await api('transfer', { method: 'POST', body: JSON.stringify({
+          const res = await this.sendTransfer({
             sourceCollectionId: this.current.id,
             targetCollectionId: Number(this.xfer.targetId),
             recordIds: this.xfer.recordIds,
@@ -12599,7 +12712,8 @@ return function render(_ctx, _cache) {
             mapping,
             appendUnmappedTo: this.xfer.appendTo || null,
             addFields,
-          }) });
+          });
+          if (!res) return;
           this.modal = null;
           this.clearSelection();
           await this.loadRecords();
@@ -12662,6 +12776,7 @@ return function render(_ctx, _cache) {
       // (review J6). A choice that has ", " in it is read back whole.
       cbSplit(v, f) {
         if (v == null || v === '') return [];
+        if (Array.isArray(v)) v = v.join(', ');   // as the AI assistant once stored it
         const tok = String(v).split(', ').map((s) => s.trim()).filter(Boolean);
         const opts = Array.isArray(f && f.options) ? f.options : [];
         const out = [];
@@ -12988,11 +13103,11 @@ return function render(_ctx, _cache) {
         if (!targets.length) { this.showToast(T('No matches to replace')); return; }
         if (!confirm(TN('Replace in {n} record(s)? This can be undone from snapshots.', targets.length, 'Replace in {n} record? This can be undone from snapshots.', 'Replace in {n} records? This can be undone from snapshots.'))) return;
         this.replaceBusy = true;
-        const grp = 'replace-' + cid + '-' + (this.uidCounter++);
+        const grp = this.newGrp('replace', cid);
         try {
           // one request for the whole batch — the server updates every record in a
           // single pass, instead of one HTTP round-trip per record.
-          const r = await api('collections/' + cid + '/records/bulk', { method: 'POST', body: JSON.stringify({ updates: targets, _undoGroup: grp }) });
+          const r = await api('collections/' + cid + '/records/bulk', { method: 'POST', body: JSON.stringify({ updates: targets, _key: this.recordsKey || '', _undoGroup: grp }) });
           const n = (r && typeof r.updated === 'number') ? r.updated : targets.length;
           this.showToast(TN('Replaced in {n} record(s)', n, 'Replaced in {n} record', 'Replaced in {n} records'));
           // records somebody saved after the list was loaded are left as they are (review J18)

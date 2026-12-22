@@ -12,6 +12,10 @@ namespace OCA\RegiBase\Service;
  * Produces the same analysis/records contract as CsvImport.
  */
 class JsonImport {
+	/** What else a field of an exported file brings with it: its choices, "required", how it is shown. */
+	private const KEPT = ['options' => 1, 'required' => 1, 'list_show' => 1, 'table_show' => 1, 'card_show' => 1,
+		'placeholder' => 1, 'concat' => 1, 'concat_sep' => 1, 'concat_sep_char' => 1];
+
 	public static function looksLikeJson(string $text): bool {
 		$t = ltrim($text);
 		return $t !== '' && ($t[0] === '[' || $t[0] === '{');
@@ -51,6 +55,20 @@ class JsonImport {
 		throw new \RuntimeException('Unsupported JSON format');
 	}
 
+	/**
+	 * The key an exported file's encrypted values are under, as the export wrote it; [] when it
+	 * holds none, or does not say (a file from before exports did).
+	 * @return array{key_id?: string, key_wrap?: string, master_id?: string}
+	 */
+	public static function keyOf(string $text): array {
+		if (!str_contains($text, 'rbenc1:')) {
+			return [];
+		}
+		$k = self::decode($text);
+		$k = is_array($k) && is_array($k['records'] ?? null) && is_array($k['encryption'] ?? null) ? $k['encryption'] : [];
+		return array_filter(array_intersect_key($k, ['key_id' => 1, 'key_wrap' => 1, 'master_id' => 1]), 'is_string');
+	}
+
 	private static function scalar($v): string {
 		if ($v === null) {
 			return '';
@@ -80,7 +98,7 @@ class JsonImport {
 					'type' => (string)($f['type'] ?? 'text'),
 					'secret' => !empty($f['secret']),
 					'is_title' => !empty($f['is_title']),
-				];
+				] + array_intersect_key($f, self::KEPT);
 			}
 		} else {
 			// derive columns from the union of object keys (first-seen order)
@@ -94,6 +112,7 @@ class JsonImport {
 			}
 			$i = 0;
 			foreach (array_keys($seen) as $k) {
+				$k = (string)$k;   // PHP makes a number of a name like "2024"
 				$secret = CsvImport::isSecret($k);
 				$columns[] = [
 					'index' => $i,
@@ -149,7 +168,7 @@ class JsonImport {
 				'type' => $c['type'],
 				'secret' => !empty($c['secret']),
 				'is_title' => !empty($c['is_title']),
-			];
+			] + array_intersect_key($c, self::KEPT);
 		}
 		$records = [];
 		foreach ($rows as $row) {

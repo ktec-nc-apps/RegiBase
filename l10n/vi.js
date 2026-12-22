@@ -1259,7 +1259,13 @@ OC.L10N.register(
         "Details": "Chi tiết",
         "Not secret: what it is for, how to renew it": "Không bí mật: dùng để làm gì, cách gia hạn",
         "Before you create it:": "Trước khi tạo:",
-        "How to use RegiBase with AI": "Dùng RegiBase với AI"
+        "How to use RegiBase with AI": "Dùng RegiBase với AI",
+        "Kept because somebody else changed them later: {n}": "Giữ nguyên vì sau đó người khác đã thay đổi: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "Để lại trong bộ sưu tập kia vì đã thay đổi sau khi di chuyển: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Giá trị bí mật không có trường bí mật ở nơi đến: {n}. Vẫn di chuyển và mất các giá trị này?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Giá trị bí mật không được sao chép vì nơi đến không có trường bí mật: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "Tệp này có giá trị được mã hóa bằng khóa khác nên không thể nhập.",
+        "Secret values without a secret field to go to would be lost.": "Các giá trị bí mật không có trường bí mật ở nơi đến sẽ bị mất."
     },
     "nplurals=1; plural=0;"
 );

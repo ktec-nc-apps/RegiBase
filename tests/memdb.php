@@ -161,8 +161,33 @@ class MemHistory extends HistoryMapper {
 		usort($rows, fn ($a, $b) => $b->getId() <=> $a->getId());
 		return array_slice($rows, 0, $limit);
 	}
-	public function latestActive(string $userId, ?int $collectionId = null): ?HistoryEntity {
+	public function listLight(string $userId, ?int $collectionId, ?int $limit, ?int $before): array {
+		return array_slice(array_values(array_filter($this->listForUser($userId, 100000, $collectionId), fn ($h) => $before === null || $h->getId() < $before)), 0, $limit);
+	}
+	public function byIds(string $userId, array $ids): array {
+		return array_values(array_filter($this->listForUser($userId, 100000), fn ($h) => in_array((int)$h->getId(), $ids, true)));
+	}
+	public function idsOf(string $userId, ?string $op, bool $activeOnly, ?int $collectionId = null): array {
+		return array_map(fn ($h) => (int)$h->getId(), array_values(array_filter($this->listForUser($userId, 100000, $collectionId),
+			fn ($h) => ($op === null || $h->getOp() === $op) && (!$activeOnly || !$h->getUndone()))));
+	}
+	public function idsIn(int $collectionId): array {
+		return array_map(fn ($h) => (int)$h->getId(), $this->t->where(fn ($h) => (int)$h->getCollectionId() === $collectionId));
+	}
+	public function one(int $id): ?HistoryEntity { return $this->t->rows[$id] ?? null; }
+	public function laterByOthers(int $collectionId, int $entryId, string $userId): array {
+		return $this->t->where(fn ($h) => (int)$h->getCollectionId() === $collectionId && $h->getId() > $entryId && $h->getUserId() !== $userId && !$h->getUndone());
+	}
+	public function emptyForCollection(int $collectionId, string $payload): void {
+		foreach ($this->t->where(fn ($h) => (int)$h->getCollectionId() === $collectionId) as $h) {
+			$h->setUndoData($payload);
+		}
+	}
+	public function latestActive(string $userId, ?int $collectionId = null, array $without = [], ?int $before = null): ?HistoryEntity {
 		foreach ($this->active($userId) as $h) {
+			if (in_array((int)$h->getCollectionId(), $without, true) || ($before !== null && $h->getId() >= $before)) {
+				continue;
+			}
 			if ($collectionId === null || (int)$h->getCollectionId() === $collectionId) {
 				return $h;
 			}
@@ -185,9 +210,39 @@ class MemHistory extends HistoryMapper {
 	public function pruneToLimit(string $userId, int $keep): void {}
 }
 
+// (an older lib/ under test has neither of these two)
+if (class_exists(OCA\RegiBase\Service\KeyStore::class)) {
+	/** One writer, no transaction, and one key for everything. The real one is tested on a real database (dbworld.php). */
+	class QuietKeys extends OCA\RegiBase\Service\KeyStore {
+		public function __construct() {}
+		public function run(array $uids, callable $fn) { return $fn(); }
+		public function later(callable $f): void { $f(); }
+		public function onFailure(callable $f): void {}
+		public function part(callable $fn): bool { $fn(); return true; }
+		public function lock(string $uid): void {}
+		public function masterChanged(string $uid): void {}
+		public function changes(string $uid): int { return 0; }
+		public function settings(string $uid): array { return []; }
+		public function masterId(string $uid): string { return self::NONE; }
+		public function collectionKeyId(CollectionEntity $c): string { return ($c->getKeyWrap() ?? '') === '' ? self::NONE : 'c' . $c->getId(); }
+		public function named(string $uid, int $cid, ?string $id = null): void {}
+		public function drop(int $cid): void {}
+		public function check(CollectionEntity $c, array $fieldsJson, array $new, array $old = []): void {}
+		public function checkKey(CollectionEntity $c): void {}
+	}
+	class QuietSweep extends OCA\RegiBase\Service\SecretSweep {
+		public function __construct() {}
+		public function readings(string $uid, ?array $cids = null): int { return 0; }
+		public function madeSecret(int $cid, array $keys, bool $inTitle, callable $summary): void {}
+		public function hasCiphertext(int $cid, string $key): bool { return false; }
+	}
+}
+
 /** The journal of session versions: nothing kept. */
 class QuietJournal extends OCA\RegiBase\Service\VersionJournal {
 	public function suspend(bool $on): void {}
+	public function suspended(): bool { return false; }
+	public function forget(): void {}
 	public function before(array $row): void {}
 	public function deleted(int $collectionId, int $recordId): void {}
 	public function added(int $collectionId, int $recordId): void {}
@@ -308,7 +363,7 @@ final class World {
 			'shareManager' => $shareManager,
 			'journal' => (new ReflectionClass(QuietJournal::class))->newInstanceWithoutConstructor(),
 			'config' => $this->config,
-		]);
+		] + (class_exists('QuietKeys', false) ? ['keys' => new QuietKeys(), 'sweep' => new QuietSweep()] : []));
 	}
 
 	/** A collection of $uid with $fields ([['key','type'?,'secret'?,'is_title'?]]). */

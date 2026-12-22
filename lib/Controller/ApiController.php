@@ -9,7 +9,11 @@ use OCA\RegiBase\Service\BadRegexException;
 use OCA\RegiBase\Service\ContactsImport;
 use OCA\RegiBase\Service\DataImport;
 use OCA\RegiBase\Service\ForbiddenException;
+use OCA\RegiBase\Service\KeyChange;
+use OCA\RegiBase\Service\KeyChangedException;
+use OCA\RegiBase\Service\KeyStore;
 use OCA\RegiBase\Service\LockedException;
+use OCA\RegiBase\Service\SecretsLeftException;
 use OCA\RegiBase\Service\ImageService;
 use OCA\RegiBase\Service\RegiBaseService;
 use OCA\RegiBase\Service\TablesBridge;
@@ -62,6 +66,14 @@ class ApiController extends Controller {
 		private ISession $session,
 	) {
 		parent::__construct(Application::APP_ID, $request);
+		// the key the page (or script) encrypted with: secret values under another one are refused
+		$key = $request->getParam('_key');
+		\OCP\Server::get(KeyStore::class)->sent(is_string($key) ? $key : null, (string)$request->getHeader('X-RegiBase-Session') !== '');
+	}
+
+	/** The key was changed since the page read it: nothing was written, and it has to be read again. */
+	private function keyChanged(): JSONResponse {
+		return new JSONResponse(['error' => $this->appL10n()->t('Please reload the page and try again.'), 'code' => 'key_changed'], Http::STATUS_CONFLICT);
 	}
 
 	/** Non-system address books the user can read from. @return \OCP\IAddressBook[] */
@@ -254,39 +266,23 @@ class ApiController extends Controller {
 	 * hidden collections out (their values stayed under the old key, and the old salt
 	 * was gone) and puts shared-in ones in (their values do not open with our key, so
 	 * the change always stopped half way). Review K1, K2.
+	 *
+	 * ?collection=<id>: one collection only. &fresh=1: nothing unless a record in it holds a
+	 * secret value in plain text.
 	 */
 	#[NoAdminRequired]
 	public function ownedSecrets(): JSONResponse {
-		$uid = $this->uid();
-		$items = [];
-		$sweep = \OCP\Server::get(\OCA\RegiBase\Service\SecretSweep::class);
-		foreach ($sweep->ownedKeys($uid) as $cid => $keys) {
-			foreach (\OCP\Server::get(\OCA\RegiBase\Db\RecordMapper::class)->findForCollection($cid) as $r) {
-				$data = json_decode($r->getData() ?: '{}', true);
-				if (!is_array($data)) {
-					continue;
-				}
-				// secret fields, and ciphertext left in a field that is no longer secret (review P9)
-				$out = \OCA\RegiBase\Service\SecretSweep::pick($data, $keys);
-				if ($out) {
-					$items[] = ['id' => (int)$r->getId(), 'collection' => $cid, 'data' => $out];
-				}
-			}
+		$only = $this->request->getParam('collection');
+		try {
+			$o = \OCP\Server::get(KeyChange::class)->read($this->uid(), $only !== null && $only !== '' ? (int)$only : null,
+				in_array($this->request->getParam('fresh'), ['1', 'true', true], true));
+		} catch (DoesNotExistException $e) {
+			return $this->notFound();
 		}
-		$wraps = [];
-		foreach (\OCP\Server::get(\OCA\RegiBase\Db\CollectionMapper::class)->findAllForUser($uid) as $c) {
-			if (($c->getKeyWrap() ?? '') !== '') {
-				$wraps[(string)$c->getId()] = $c->getKeyWrap();
-			}
-		}
-		// versions and undo history hold secret values too (review P9, K12); a deleted
-		// collection's own key kept in the history is listed under "h<history id>"
-		$extra = $sweep->collect($uid);
-		foreach ($extra['wraps'] as $ref => $w) {
-			$wraps[$ref] = $w;
-		}
-		// wraps: collection id -> its own key, wrapped with the master key (values in it are under that key)
-		return new JSONResponse(['items' => $items, 'vers' => $extra['vers'], 'hist' => $extra['hist'], 'wraps' => (object)$wraps]);
+		// wraps: collection id -> its own key, wrapped with the master key (values in it are under that key);
+		// "h<history id>": the own key of a deleted collection kept in the history
+		$o['wraps'] = (object)$o['wraps'];
+		return new JSONResponse($o);
 	}
 
 	/**
@@ -294,127 +290,34 @@ class ApiController extends Controller {
 	 * The client works every value out first and sends it all at once; a change that
 	 * stopped half way left records under a new key whose salt was never saved, and
 	 * those secrets could not be read again (review K1).
-	 * Body: { items: [{ id, data: { key: value } }], settings: { enc_enabled?, enc_salt?, enc_verifier?, clear? } }
+	 * Body: { items: [{ id, data: { key: value } }], vers, hist, stamp, collection?, fresh?,
+	 *         settings: { enc_enabled?, enc_salt?, enc_verifier?, enc_kdf_iter?, coll_wraps?, clear? } }
+	 * stamp: as ownedSecrets() gave it. Without it (a page from before it) nothing is written.
 	 */
 	#[NoAdminRequired]
 	public function rekeySecrets(): JSONResponse {
-		$uid = $this->uid();
 		$items = $this->request->getParam('items');
 		$settings = $this->request->getParam('settings');
 		if (!is_array($items) || !is_array($settings)) {
 			return new JSONResponse(['error' => 'Bad request'], Http::STATUS_BAD_REQUEST);
 		}
-		// The values were read under the key the page knew; if the key changed since (another tab,
-		// another device), writing them would mix two keys (review, second look).
-		$expect = $this->request->getParam('expect_verifier');
-		if (is_string($expect) && $expect !== $this->config->getUserValue($uid, Application::APP_ID, 'enc_verifier', '')) {
-			return new JSONResponse(['error' => $this->appL10n()->t('Please reload the page and try again.'), 'code' => 'conflict'], Http::STATUS_CONFLICT);
-		}
-		$sweep = \OCP\Server::get(\OCA\RegiBase\Service\SecretSweep::class);
-		$map = $sweep->ownedKeys($uid);
-		$records = \OCP\Server::get(\OCA\RegiBase\Db\RecordMapper::class);
-		$work = [];
-		foreach ($items as $it) {
-			$id = (int)($it['id'] ?? 0);
-			$data = $it['data'] ?? null;
-			if ($id <= 0 || !is_array($data)) {
-				return new JSONResponse(['error' => 'Bad request'], Http::STATUS_BAD_REQUEST);
-			}
-			try {
-				$r = $records->find($id);
-			} catch (\Throwable $e) {
-				return new JSONResponse(['error' => 'Not found: ' . $id], Http::STATUS_NOT_FOUND);
-			}
-			$cid = (int)$r->getCollectionId();
-			if (!isset($map[$cid])) {
-				return new JSONResponse(['error' => 'Forbidden'], Http::STATUS_FORBIDDEN);
-			}
-			$cur = json_decode($r->getData() ?: '{}', true);
-			if (!is_array($cur)) {
-				$cur = [];
-			}
-			foreach ($data as $k => $v) {
-				// Only the secret fields of the user's own collections are touched (or ciphertext
-				// left in a field that is no longer secret).
-				if (!is_string($v) || !\OCA\RegiBase\Service\SecretSweep::mayWrite($cur, (string)$k, $map[$cid])) {
-					return new JSONResponse(['error' => 'Bad field: ' . $k], Http::STATUS_BAD_REQUEST);
-				}
-				if ($v === '') {
-					unset($cur[$k]);
-				} else {
-					$cur[$k] = $v;
-				}
-			}
-			$work[] = [$r, json_encode($cur, JSON_UNESCAPED_UNICODE)];
-		}
-		// the same values in the versions and the undo history
-		$histWraps = [];
-		foreach ((is_array($settings['coll_wraps'] ?? null) ? $settings['coll_wraps'] : []) as $ref => $w) {
-			if (str_starts_with((string)$ref, 'h')) {
-				$histWraps[(string)$ref] = $w;
-				unset($settings['coll_wraps'][$ref]);
-			}
-		}
-		$vers = $this->request->getParam('vers');
-		$hist = $this->request->getParam('hist');
+		$only = $this->request->getParam('collection');
+		$in = ['items' => $items, 'settings' => $settings, 'wraps' => is_array($settings['coll_wraps'] ?? null) ? $settings['coll_wraps'] : [],
+			'vers' => $this->request->getParam('vers'), 'hist' => $this->request->getParam('hist'), 'stamp' => $this->request->getParam('stamp'),
+			'fresh' => in_array($this->request->getParam('fresh'), ['1', 'true', true], true)]
+			+ ($only !== null && $only !== '' ? ['collection' => (int)$only] : []);
 		try {
-			$extra = $sweep->plan($uid, is_array($vers) ? $vers : [], is_array($hist) ? $hist : [], $histWraps);
+			$n = \OCP\Server::get(KeyChange::class)->write($this->uid(), $in);
+		} catch (KeyChangedException $e) {
+			return $this->keyChanged();
 		} catch (\InvalidArgumentException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
-		}
-		$db = \OCP\Server::get(\OCP\IDBConnection::class);
-		$app = Application::APP_ID;
-		$db->beginTransaction();
-		try {
-			foreach ($work as [$r, $json]) {
-				$r->setData($json);
-				$records->update($r);
-			}
-			$sweep->write($extra);
-			// a collection's own key, (re)wrapped with the master key, or taken away (null)
-			if (isset($settings['coll_wraps']) && is_array($settings['coll_wraps'])) {
-				$cm = \OCP\Server::get(\OCA\RegiBase\Db\CollectionMapper::class);
-				foreach ($settings['coll_wraps'] as $cid => $wrap) {
-					$ce = $cm->findForUser((int)$cid, $uid);
-					$ce->setKeyWrap(($wrap === null || $wrap === '') ? null : (string)$wrap);
-					$cm->update($ce);
-					if ($wrap === null || $wrap === '') {
-						// no key of its own any more: the shares' wrapped copies of it go too
-						foreach (\OCP\Server::get(\OCA\RegiBase\Db\ShareMapper::class)->findForCollection((int)$cid) as $sh) {
-							$sh->setEncKey(null);
-							$sh->setEncSalt(null);
-							\OCP\Server::get(\OCA\RegiBase\Db\ShareMapper::class)->update($sh);
-						}
-					}
-				}
-			}
-			if (!empty($settings['clear'])) {
-				$this->config->deleteUserValue($uid, $app, 'enc_enabled');
-				$this->config->deleteUserValue($uid, $app, 'enc_salt');
-				$this->config->deleteUserValue($uid, $app, 'enc_verifier');
-				$this->config->deleteUserValue($uid, $app, 'enc_kdf_iter');
-			} else {
-				foreach (['enc_salt', 'enc_verifier', 'enc_kdf_iter'] as $k) {
-					if (array_key_exists($k, $settings) && self::encValueOk($k, $settings[$k])) {
-						$this->config->setUserValue($uid, $app, $k, (string)$settings[$k]);
-					}
-				}
-				// A page from before the rounds were kept (still open in a browser) makes a new key
-				// with 250000 and does not say so; the stored count must follow, or the key
-				// would not open again (review K17).
-				if (array_key_exists('enc_salt', $settings) && !array_key_exists('enc_kdf_iter', $settings)) {
-					$this->config->setUserValue($uid, $app, 'enc_kdf_iter', (string)\OCA\RegiBase\Service\Kdf::LEGACY);
-				}
-				if (array_key_exists('enc_enabled', $settings)) {
-					$this->config->setUserValue($uid, $app, 'enc_enabled', $settings['enc_enabled'] ? '1' : '0');
-				}
-			}
-			$db->commit();
+		} catch (DoesNotExistException $e) {
+			return $this->notFound();
 		} catch (\Throwable $e) {
-			$db->rollBack();
 			return $this->failure($e, Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
-		return new JSONResponse(['ok' => true, 'records' => count($work)]);
+		return new JSONResponse(['ok' => true, 'records' => $n]);
 	}
 
 	private function uid(): string {
@@ -914,6 +817,8 @@ class ApiController extends Controller {
 		try {
 			$data = $this->request->getParam('data', []);
 			return new JSONResponse($this->service->createRecord($this->uid(), $id, is_array($data) ? $data : []), Http::STATUS_CREATED);
+		} catch (KeyChangedException $e) {
+			return $this->keyChanged();
 		} catch (LockedException $e) {
 			return $this->locked();
 		} catch (ForbiddenException $e) {
@@ -948,6 +853,8 @@ class ApiController extends Controller {
 			$base = $this->request->getParam('_base');
 			return new JSONResponse($this->service->updateRecord($this->uid(), $id, is_array($data) ? $data : [], is_string($grp) ? $grp : null, $noHistory, $manualVersion, is_string($base) ? $base : null,
 				released: is_array($released = $this->request->getParam('_released')) ? array_values(array_filter($released, 'is_string')) : []));
+		} catch (KeyChangedException $e) {
+			return $this->keyChanged();
 		} catch (\OCA\RegiBase\Service\ConflictException $e) {
 			return new JSONResponse(['error' => $this->appL10n()->t('Somebody else saved this record after you opened it.'), 'code' => 'conflict'], Http::STATUS_CONFLICT);
 		} catch (LockedException $e) {
@@ -971,6 +878,8 @@ class ApiController extends Controller {
 		}
 		try {
 			return new JSONResponse($this->service->bulkUpdateRecords($this->uid(), $id, $updates, is_string($grp) ? $grp : null));
+		} catch (KeyChangedException $e) {
+			return $this->keyChanged();
 		} catch (LockedException $e) {
 			return $this->locked();
 		} catch (ForbiddenException $e) {
@@ -1052,7 +961,9 @@ class ApiController extends Controller {
 		// ?detail=1: each entry also says what it changed (the snapshot list); without it the list
 		// stays as light as before (it is read after every save for the undo button)
 		$detail = in_array($this->request->getParam('detail'), ['1', 'true', true], true);
-		return new JSONResponse(['entries' => $this->service->history($this->uid(), $cid, $detail)]);
+		// ?limit=50&before=<id>: a part of the list, going back from an entry
+		$num = fn (string $k): ?int => ctype_digit((string)$this->request->getParam($k, '')) ? (int)$this->request->getParam($k) : null;
+		return new JSONResponse(['entries' => $this->service->history($this->uid(), $cid, $detail, $this->closedByCategory(), $num('limit'), $num('before'))]);
 	}
 
 	#[NoAdminRequired]
@@ -1074,6 +985,8 @@ class ApiController extends Controller {
 			return $this->forbidden();
 		} catch (DoesNotExistException $e) {
 			return $this->notFound();
+		} catch (\Throwable $e) {
+			return $this->failure($e, Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 	}
 
@@ -1082,10 +995,23 @@ class ApiController extends Controller {
 		$cid = $this->request->getParam('collection');
 		$cid = ($cid !== null && $cid !== '') ? (int)$cid : null;
 		$downTo = $this->request->getParam('downTo');
-		if ($downTo !== null && $downTo !== '' && $cid !== null) {
-			return new JSONResponse($this->service->undoDownTo($this->uid(), $cid, (int)$downTo));
+		try {
+			if ($downTo !== null && $downTo !== '' && $cid !== null) {
+				return new JSONResponse($this->service->undoDownTo($this->uid(), $cid, (int)$downTo));
+			}
+			return new JSONResponse($this->service->undo($this->uid(), $cid, (bool)$this->request->getParam('createNew', false), $this->closedByCategory()));
+		} catch (DoesNotExistException $e) {
+			return $this->notFound();
+		} catch (\Throwable $e) {
+			// nothing was changed, and the change is still there to be undone
+			return $this->failure($e, Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
-		return new JSONResponse($this->service->undo($this->uid(), $cid, (bool)$this->request->getParam('createNew', false)));
+	}
+
+	/** Collections in secret categories not opened in this session. @return list<int> */
+	private function closedByCategory(): array {
+		$hidden = $this->hiddenCategories($this->uid());
+		return array_map('intval', array_keys(array_filter($this->rawMap($this->uid()), static fn ($n) => isset($hidden[$n]))));
 	}
 
 	#[NoAdminRequired]
@@ -1100,6 +1026,10 @@ class ApiController extends Controller {
 	public function transfer(): JSONResponse {
 		try {
 			return new JSONResponse($this->service->transferRecords($this->uid(), $this->request->getParams()));
+		} catch (SecretsLeftException $e) {
+			return new JSONResponse(['error' => $this->appL10n()->t($e->getMessage()), 'code' => 'secrets_left', 'values' => $e->values], Http::STATUS_CONFLICT);
+		} catch (ForbiddenException $e) {
+			return $this->forbidden();
 		} catch (DoesNotExistException $e) {
 			return $this->notFound();
 		} catch (\RuntimeException $e) {
@@ -1214,6 +1144,9 @@ class ApiController extends Controller {
 			'enc_verifier' => $c->getUserValue($uid, Application::APP_ID, 'enc_verifier', ''),
 			// PBKDF2 rounds the master key was made with: 250000 for a key from before (review K17)
 			'enc_kdf_iter' => \OCA\RegiBase\Service\Kdf::iterFor($c, $uid),
+			// a name for the key these make: the page sends it back with what it encrypts
+			'enc_key_id' => KeyStore::nameOf(['enc_enabled' => $c->getUserValue($uid, Application::APP_ID, 'enc_enabled', '0'),
+				'enc_salt' => $c->getUserValue($uid, Application::APP_ID, 'enc_salt', ''), 'enc_verifier' => $c->getUserValue($uid, Application::APP_ID, 'enc_verifier', '')]),
 			// External-app availability, so the UI can disable import/export that needs them.
 			'apps' => [
 				'contacts' => $this->contactsManager->isEnabled(),
@@ -1350,21 +1283,13 @@ class ApiController extends Controller {
 			$this->config->setUserValue($uid, Application::APP_ID, 'ai_width', (round($n * 100) / 100) . $m[2]);
 		}
 		// Encryption metadata: salt + verifier (ciphertext) + on/off flag. No key material.
-		if (array_key_exists('enc_salt', $params) && self::encValueOk('enc_salt', $params['enc_salt'])) {
-			$this->config->setUserValue($uid, Application::APP_ID, 'enc_salt', (string)$params['enc_salt']);
-		}
-		if (array_key_exists('enc_kdf_iter', $params) && self::encValueOk('enc_kdf_iter', $params['enc_kdf_iter'])) {
-			$this->config->setUserValue($uid, Application::APP_ID, 'enc_kdf_iter', (string)$params['enc_kdf_iter']);
-		} elseif (array_key_exists('enc_salt', $params) && self::encValueOk('enc_salt', $params['enc_salt'])) {
-			// a new salt from a page that does not send the rounds: it used 250000 (review K17)
-			$this->config->setUserValue($uid, Application::APP_ID, 'enc_kdf_iter', (string)\OCA\RegiBase\Service\Kdf::LEGACY);
-		}
-		if (array_key_exists('enc_verifier', $params) && self::encValueOk('enc_verifier', $params['enc_verifier'])) {
-			$this->config->setUserValue($uid, Application::APP_ID, 'enc_verifier', (string)$params['enc_verifier']);
-		}
-		if (array_key_exists('enc_enabled', $params)) {
-			$on = $params['enc_enabled'] === true || $params['enc_enabled'] === '1' || $params['enc_enabled'] === 1;
-			$this->config->setUserValue($uid, Application::APP_ID, 'enc_enabled', $on ? '1' : '0');
+		$enc = array_intersect_key($params, ['enc_salt' => 1, 'enc_kdf_iter' => 1, 'enc_verifier' => 1, 'enc_enabled' => 1]);
+		if ($enc !== []) {
+			try {
+				\OCP\Server::get(KeyChange::class)->settingsOnly($uid, $enc);
+			} catch (KeyChangedException $e) {
+				return $this->keyChanged();
+			}
 		}
 		return new JSONResponse($this->settingsPayload($uid));
 	}
@@ -1605,9 +1530,11 @@ class ApiController extends Controller {
 
 		// The settings, the wipe and the import go in one transaction: if any of it fails,
 		// the collections as they were come back.
-		$db = \OCP\Server::get(\OCP\IDBConnection::class);
-		$db->beginTransaction();
-		try {
+		$write = function () use ($uid, $struct, $mode, $fileIdMap): array {
+			if ($mode !== 'overwrite' && self::backupHasSecrets($struct)
+				&& (string)($struct['settings']['enc_salt'] ?? '') !== \OCP\Server::get(KeyStore::class)->settings($uid)['enc_salt']) {
+				throw new KeyChangedException('key changed');   // while the archive was being read
+			}
 			// settings are only restored for a full overwrite; merge/add keep current settings
 			if ($mode === 'overwrite' && is_array($struct['settings'] ?? null)) {
 				$s = $struct['settings'];
@@ -1622,8 +1549,8 @@ class ApiController extends Controller {
 					'theme' => fn ($v) => in_array($v, self::ALLOWED_THEMES, true),
 					'language' => fn ($v) => $v === 'auto' || in_array($v, $this->languageCodes(), true),
 					'enc_enabled' => fn ($v) => $v === '0' || $v === '1',
-					'enc_salt' => fn ($v) => self::encValueOk('enc_salt', $v),
-					'enc_verifier' => fn ($v) => self::encValueOk('enc_verifier', $v),
+					'enc_salt' => fn ($v) => KeyChange::valueOk('enc_salt', $v),
+					'enc_verifier' => fn ($v) => KeyChange::valueOk('enc_verifier', $v),
 					'map_provider' => fn ($v) => in_array($v, ['google', 'yahoo', 'osm', 'apple', 'bing'], true),
 				];
 				foreach ($allowed as $k => $ok) {
@@ -1649,16 +1576,32 @@ class ApiController extends Controller {
 					$this->config->setUserValue($uid, Application::APP_ID, 'enc_kdf_iter',
 						(string)(\OCA\RegiBase\Service\Kdf::valid($s['enc_kdf_iter'] ?? null) ? $s['enc_kdf_iter'] : \OCA\RegiBase\Service\Kdf::LEGACY));
 				}
+				// Nextcloud skips writing a setting that is what it read when the request began. If
+				// the key was changed since, the values would come back without the key they are under.
+				$now = \OCP\Server::get(KeyStore::class)->settings($uid);
+				foreach (['enc_enabled', 'enc_salt', 'enc_verifier', 'enc_kdf_iter'] as $k) {
+					if ($now[$k] !== $this->config->getUserValue($uid, Application::APP_ID, $k, $now[$k])) {
+						throw new KeyChangedException('key changed');
+					}
+				}
 			}
 			$result = $this->service->importAll($uid, $struct, $fileIdMap, $mode);
-			$db->commit();
+			if ($mode === 'overwrite') {
+				\OCP\Server::get(KeyStore::class)->masterChanged($uid);
+			}
+			return $result;
+		};
+		try {
+			$result = \OCP\Server::get(KeyStore::class)->run([$uid], $write);
 		} catch (\Throwable $e) {
-			$db->rollBack();
 			// the copies of the attachments made for this restore go too: "nothing was changed"
 			// left them behind, one more set with every retry (review, second look)
 			$restored = $this->images->getBaseFolder($uid) . '/_restored';
 			foreach ($fileIdMap as $newId) {
 				$this->images->trashIfOwned($uid, (string)$newId, $restored);
+			}
+			if ($e instanceof KeyChangedException) {
+				return $this->keyChanged();
 			}
 			return new JSONResponse(['error' => $l->t('The restore could not be completed. Nothing was changed.')], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
@@ -1684,24 +1627,6 @@ class ApiController extends Controller {
 			}
 		}
 		return false;
-	}
-
-	/**
-	 * Whether an enc_salt / enc_verifier is of the shape the page writes: a base64 salt, and a
-	 * verifier that is encrypted (rbenc1:iv:data). A plain "regibase-ok" verifier let any key
-	 * unlock, and what was then encrypted with the wrong key could not be read later (review K14).
-	 * Empty means "no master key".
-	 */
-	private static function encValueOk(string $k, $v): bool {
-		if ($k === 'enc_kdf_iter') {
-			return \OCA\RegiBase\Service\Kdf::valid($v);
-		}
-		if (!is_string($v) || $v === '') {
-			return $v === '' || $v === null;
-		}
-		return $k === 'enc_verifier'
-			? (bool)preg_match('~^rbenc1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$~', $v)
-			: (bool)preg_match('~^[A-Za-z0-9+/=]{8,}$~', $v);
 	}
 
 	/** Most attachment files, and bytes in all, one restore takes (review, second look). */
@@ -1771,7 +1696,7 @@ class ApiController extends Controller {
 		}
 		// the master-key settings a restore would bring in are of the right shape (review K14)
 		foreach (['enc_salt', 'enc_verifier', 'enc_kdf_iter'] as $k) {
-			if (isset($struct['settings'][$k]) && !self::encValueOk($k, $struct['settings'][$k])) {
+			if (isset($struct['settings'][$k]) && !KeyChange::valueOk($k, $struct['settings'][$k])) {
 				return false;
 			}
 		}
@@ -1981,6 +1906,8 @@ class ApiController extends Controller {
 				$type);
 			$s['recipient_name'] = $this->recipientName($recipient, $type);
 			return new JSONResponse($s, Http::STATUS_CREATED);
+		} catch (KeyChangedException $e) {
+			return $this->keyChanged();
 		} catch (DoesNotExistException $e) {
 			return $this->notFound();
 		} catch (\RuntimeException $e) {
@@ -2005,6 +1932,8 @@ class ApiController extends Controller {
 			$s = $this->service->updateShare($this->uid(), $id, $uid, $patch, $type);
 			$s['recipient_name'] = $this->recipientName($uid, $type);
 			return new JSONResponse($s);
+		} catch (KeyChangedException $e) {
+			return $this->keyChanged();
 		} catch (DoesNotExistException $e) {
 			return $this->notFound();
 		} catch (\RuntimeException $e) {

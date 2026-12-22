@@ -1259,7 +1259,13 @@ OC.L10N.register(
         "Details": "Rincian",
         "Not secret: what it is for, how to renew it": "Tidak rahasia: untuk apa, cara memperbaruinya",
         "Before you create it:": "Sebelum membuatnya:",
-        "How to use RegiBase with AI": "Menggunakan RegiBase dengan AI"
+        "How to use RegiBase with AI": "Menggunakan RegiBase dengan AI",
+        "Kept because somebody else changed them later: {n}": "Dibiarkan karena orang lain mengubahnya setelah itu: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "Dibiarkan di koleksi lain karena diubah setelah dipindahkan: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Nilai rahasia yang tidak punya ruas rahasia di tujuan: {n}. Tetap pindahkan dan kehilangan nilai itu?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Nilai rahasia yang tidak disalin karena tidak ada ruas rahasia di tujuan: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "Berkas ini berisi nilai yang dienkripsi dengan kunci lain, sehingga tidak dapat diimpor.",
+        "Secret values without a secret field to go to would be lost.": "Nilai rahasia yang tidak punya ruas rahasia di tujuan akan hilang."
     },
     "nplurals=1; plural=0;"
 );

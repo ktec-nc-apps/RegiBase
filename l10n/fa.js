@@ -1259,7 +1259,13 @@ OC.L10N.register(
         "Details": "جزئیات",
         "Not secret: what it is for, how to renew it": "غیرمحرمانه: کاربرد و روش تمدید",
         "Before you create it:": "پیش از ساختن:",
-        "How to use RegiBase with AI": "استفاده از RegiBase با هوش مصنوعی"
+        "How to use RegiBase with AI": "استفاده از RegiBase با هوش مصنوعی",
+        "Kept because somebody else changed them later: {n}": "چون بعداً شخص دیگری آن‌ها را تغییر داده بود، دست‌نخورده ماندند: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "چون پس از انتقال تغییر کرده بودند، در مجموعهٔ دیگر ماندند: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "مقدارهای محرمانه‌ای که در مقصد فیلد محرمانه ندارند: {n}. با این حال منتقل شوند و این مقدارها از بین بروند؟",
+        "Secret values not copied, because they have no secret field to go to: {n}": "مقدارهای محرمانه‌ای که چون در مقصد فیلد محرمانه نداشتند کپی نشدند: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "این فایل مقدارهایی دارد که با کلید دیگری رمزگذاری شده‌اند، بنابراین نمی‌توان آن را وارد کرد.",
+        "Secret values without a secret field to go to would be lost.": "مقدارهای محرمانه‌ای که در مقصد فیلد محرمانه ندارند از بین می‌روند."
     },
     "nplurals=2; plural=(n > 1);"
 );

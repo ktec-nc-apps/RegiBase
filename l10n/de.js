@@ -1259,7 +1259,13 @@ OC.L10N.register(
         "Details": "Details",
         "Not secret: what it is for, how to renew it": "Nicht geheim: wofür, wie man es erneuert",
         "Before you create it:": "Bevor Sie sie erstellen:",
-        "How to use RegiBase with AI": "RegiBase mit KI nutzen"
+        "How to use RegiBase with AI": "RegiBase mit KI nutzen",
+        "Kept because somebody else changed them later: {n}": "Beibehalten, weil jemand anderes sie später geändert hat: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "In der anderen Sammlung belassen, weil sie nach dem Verschieben geändert wurden: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Geheime Werte, für die es im Ziel kein geheimes Feld gibt: {n}. Trotzdem verschieben? Diese Werte gehen dabei verloren.",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Nicht kopierte geheime Werte, weil es im Ziel kein geheimes Feld dafür gibt: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "Diese Datei enthält Werte, die mit einem anderen Schlüssel verschlüsselt sind, und kann daher nicht importiert werden.",
+        "Secret values without a secret field to go to would be lost.": "Geheime Werte, für die es im Ziel kein geheimes Feld gibt, würden verloren gehen."
     },
     "nplurals=2; plural=(n != 1);"
 );

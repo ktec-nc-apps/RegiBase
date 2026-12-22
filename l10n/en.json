@@ -1258,7 +1258,13 @@
         "Details": "Details",
         "Not secret: what it is for, how to renew it": "Not secret: what it is for, how to renew it",
         "Before you create it:": "Before you create it:",
-        "How to use RegiBase with AI": "How to use RegiBase with AI"
+        "How to use RegiBase with AI": "How to use RegiBase with AI",
+        "Kept because somebody else changed them later: {n}": "Kept because somebody else changed them later: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "Left in the other collection because they were changed after the move: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Secret values that have no secret field to go to: {n}. Move anyway and lose them?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "Secret values not copied, because they have no secret field to go to: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "This file holds values encrypted with another key, so it cannot be imported.",
+        "Secret values without a secret field to go to would be lost.": "Secret values without a secret field to go to would be lost."
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

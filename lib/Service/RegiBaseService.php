@@ -9,6 +9,7 @@ use OCA\RegiBase\Db\CollectionEntity;
 use OCA\RegiBase\Db\CollectionMapper;
 use OCA\RegiBase\Db\FieldEntity;
 use OCA\RegiBase\Db\FieldMapper;
+use OCA\RegiBase\Db\HistoryEntity;
 use OCA\RegiBase\Db\RecordEntity;
 use OCA\RegiBase\Db\RecordMapper;
 use OCA\RegiBase\Db\ShareEntity;
@@ -59,7 +60,41 @@ class RegiBaseService {
 		private IShareManager $shareManager,
 		private VersionJournal $journal,
 		private IConfig $config,
+		private KeyStore $keys,
+		private SecretSweep $sweep,
 	) {
+	}
+
+	/**
+	 * Every change goes through here: one at a time for each owner, in one transaction, so
+	 * what is written is under the key in use at that moment, and an error half way leaves
+	 * everything as it was. $cid / $rid say whose data it is when it is not the user's own.
+	 * @template T
+	 * @param callable(): T $fn
+	 * @return T
+	 */
+	private function change(string $userId, callable $fn, ?int $cid = null, ?int $rid = null) {
+		$uids = [$userId];
+		try {
+			$cid = $rid !== null ? (int)$this->records->find($rid)->getCollectionId() : $cid;
+			if ($cid !== null && $cid > 0) {
+				$uids[] = (string)$this->collections->findById($cid)->getUserId();
+			}
+		} catch (DoesNotExistException $e) {
+			// $fn says so itself
+		}
+		return $this->keys->run($uids, $fn);
+	}
+
+	/** @return list<array> the fields of a collection as the page gets them */
+	private function fieldsJson(int $cid): array {
+		return array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($cid));
+	}
+
+	/** The stored reading of a record: never made from a secret field (see Reading). */
+	private function readingOf(array $fieldsJson, array $data): string {
+		$r = Reading::of($fieldsJson, $data);
+		return $r !== '' ? $r : Reading::norm($this->l->t('(untitled)'));
 	}
 
 	/** Group ids the user belongs to (empty if the user is unknown). @return string[] */
@@ -157,11 +192,8 @@ class RegiBaseService {
 
 	/** Best-effort append to the undo/change-history journal (never blocks the op). */
 	private function rec(string $userId, string $op, ?int $collectionId, string $summary, array $undo, ?string $grp = null): void {
-		try {
-			$this->history->record($userId, $op, $collectionId, $summary, $undo, $grp);
-		} catch (\Throwable $e) {
-			// history is a safety net; a failure to record must not fail the action
-		}
+		// history is a safety net; a failure to record must not fail the action
+		$this->keys->part(fn () => $this->history->record($userId, $op, $collectionId, $summary, $undo, $grp));
 	}
 
 	/** The session key under which a hidden collection is marked open (TemplateService checks it too). */
@@ -367,7 +399,7 @@ class RegiBaseService {
 		foreach ($attachFields as $f) {
 			$v = $data[$f['key']] ?? '';
 			if ($v !== '' && $v !== null) {
-				$this->images->holdIfOwned($userId, (string)$v, $folder);
+				$this->keys->later(fn () => $this->images->holdIfOwned($userId, (string)$v, $folder));
 			}
 		}
 	}
@@ -377,6 +409,10 @@ class RegiBaseService {
 	 * when it was deleted or edited go back beside the others (owner, 2026-09-29).
 	 */
 	private function unholdAttachments(int $collectionId, array $data): void {
+		$this->keys->later(fn () => $this->unholdNow($collectionId, $data));
+	}
+
+	private function unholdNow(int $collectionId, array $data): void {
 		try {
 			$c = $this->collections->findById($collectionId);
 		} catch (\Throwable $e) {
@@ -411,9 +447,12 @@ class RegiBaseService {
 
 	/** A moved record is put back: the files that went with it to $movedInto come back too. */
 	private function bringAttachmentsBack(int $collectionId, array $data, string $movedInto): void {
-		if ($movedInto === '') {
-			return;
+		if ($movedInto !== '') {
+			$this->keys->later(fn () => $this->bringBackNow($collectionId, $data, $movedInto));
 		}
+	}
+
+	private function bringBackNow(int $collectionId, array $data, string $movedInto): void {
 		try {
 			$c = $this->collections->findById($collectionId);
 		} catch (DoesNotExistException $e) {
@@ -433,9 +472,12 @@ class RegiBaseService {
 
 	/** The copies a transfer made are set aside when it is undone, unless a record there has taken one since. */
 	private function holdCopies(string $userId, array $ids, string $folder): void {
-		if ($ids === [] || $folder === '') {
-			return;
+		if ($ids !== [] && $folder !== '') {
+			$this->keys->later(fn () => $this->holdCopiesNow($userId, $ids, $folder));
 		}
+	}
+
+	private function holdCopiesNow(string $userId, array $ids, string $folder): void {
 		$used = [];
 		foreach ($this->collections->findAllForUser($userId) as $c) {
 			if ((string)$c->getFilesFolder() === $folder) {
@@ -455,6 +497,10 @@ class RegiBaseService {
 	 * snapshots are cleared.
 	 */
 	private function purgeHeld(int $collectionId): void {
+		$this->keys->later(fn () => $this->purgeHeldNow($collectionId));
+	}
+
+	private function purgeHeldNow(int $collectionId): void {
 		try {
 			$c = $this->collections->findById($collectionId);
 		} catch (\Throwable $e) {
@@ -660,6 +706,7 @@ class RegiBaseService {
 			}
 			$j = $c->jsonSerialize();
 			$j['record_count'] = $this->records->countForCollection((int)$c->getId());
+			$j['key_id'] = $this->keys->collectionKeyId($c);
 			$out[] = $this->decorateShare($j, true, null);
 		}
 		// collections other users have shared with me — directly or via a group.
@@ -693,6 +740,7 @@ class RegiBaseService {
 			}
 			$j = $c->jsonSerialize();
 			$j['record_count'] = $this->records->countForCollection((int)$c->getId());
+			$j['key_id'] = $this->keys->collectionKeyId($c);
 			$out[] = $this->decorateShare($j, false, $share);
 		}
 		return $out;
@@ -755,6 +803,7 @@ class RegiBaseService {
 				$this->markSecretOpen((int)$c->getId());
 				$j = $c->jsonSerialize();
 				$j['record_count'] = $this->records->countForCollection((int)$c->getId());
+			$j['key_id'] = $this->keys->collectionKeyId($c);
 				$out[] = $this->decorateShare($j, true, null);
 			}
 		}
@@ -810,6 +859,7 @@ class RegiBaseService {
 		$j = $c->jsonSerialize();
 		$j['fields'] = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($id));
 		$out = $this->decorateShare($j, $isOwner, $share);
+		$out['key_id'] = $this->keys->collectionKeyId($c);   // the page sends it back with what it encrypts
 		if ($isOwner) {
 			// Flag when another collection shares this save folder, so the delete
 			// dialog can refuse to remove the folder (it would take the other
@@ -890,6 +940,10 @@ class RegiBaseService {
 	}
 
 	public function createCollection(string $userId, array $input, ?IL10N $tplL10n = null): array {
+		return $this->change($userId, fn () => $this->createCollectionNow($userId, $input, $tplL10n));
+	}
+
+	private function createCollectionNow(string $userId, array $input, ?IL10N $tplL10n = null): array {
 		$l = $tplL10n ?? $this->l;
 		$tpl = isset($input['template_key']) ? Templates::byKey($l, (string)$input['template_key']) : null;
 		$c = new CollectionEntity();
@@ -930,42 +984,16 @@ class RegiBaseService {
 		$fields = $input['fields'] ?? ($tpl['fields'] ?? []);
 		// The collection and its fields are one write: a field that failed to insert used to
 		// leave a collection without fields behind (review).
-		$c = $this->atomic(function () use ($c, $fields): CollectionEntity {
-			$c = $this->collections->insert($c);
-			$this->insertFields((int)$c->getId(), is_array($fields) ? $fields : []);
-			return $c;
-		});
+		$c = $this->collections->insert($c);
+		$this->insertFields((int)$c->getId(), is_array($fields) ? $fields : []);
 		if ($c->getSecret()) {
 			$this->markSecretOpen((int)$c->getId());   // created with its key: open for its creator
 		}
 		// Create the attachment folder on disk now, so it exists in Files even
 		// before the first attachment is added (best-effort).
-		$this->images->ensureFolderExists($userId, (string)$c->getFilesFolder());
+		$this->keys->later(fn () => $this->images->ensureFolderExists($userId, (string)$c->getFilesFolder()));
 		$this->rec($userId, 'collection.create', (int)$c->getId(), $this->l->t('Create the collection “%s”', [$c->getName()]), ['kind' => 'del_collection', 'id' => (int)$c->getId()]);
 		return $this->getCollection($userId, (int)$c->getId());
-	}
-
-	/**
-	 * Run $fn inside a database transaction, unless one is already open (a restore runs the
-	 * whole import in one): then it simply runs within that one.
-	 * @template T
-	 * @param callable(): T $fn
-	 * @return T
-	 */
-	private function atomic(callable $fn) {
-		$db = \OCP\Server::get(\OCP\IDBConnection::class);
-		if ($db->inTransaction()) {
-			return $fn();
-		}
-		$db->beginTransaction();
-		try {
-			$out = $fn();
-			$db->commit();
-			return $out;
-		} catch (\Throwable $e) {
-			$db->rollBack();
-			throw $e;
-		}
 	}
 
 	/**
@@ -974,6 +1002,30 @@ class RegiBaseService {
 	 * files so the copy is fully independent of the original.
 	 */
 	public function duplicateCollection(string $userId, int $id, bool $withRecords, ?string $name = null): array {
+		// The files are copied first: that can take long, and everybody else would wait for it.
+		$copies = [];
+		$this->findOwned($userId, $id);
+		$attach = $withRecords ? $this->attachmentFields($id) : [];
+		if ($attach !== []) {
+			foreach ($this->records->findForCollection($id) as $r) {
+				$data = json_decode($r->getData() ?: '{}', true) ?: [];
+				$new = $this->copyDataAttachments($userId, $attach, $data);
+				$copies[(int)$r->getId()] = [$data, $new];
+			}
+		}
+		try {
+			return $this->change($userId, fn () => $this->duplicateCollectionNow($userId, $id, $withRecords, $name, $copies));
+		} catch (\Throwable $e) {
+			foreach ($copies as [$old, $new]) {
+				foreach (array_diff_assoc(array_filter($new, 'is_scalar'), array_filter($old, 'is_scalar')) as $file) {
+					$this->images->trashIfOwned($userId, (string)$file, $this->images->getBaseFolder($userId) . '/_restored');
+				}
+			}
+			throw $e;
+		}
+	}
+
+	private function duplicateCollectionNow(string $userId, int $id, bool $withRecords, ?string $name, array $copies): array {
 		$src = $this->findOwned($userId, $id); // owner only
 		$srcFields = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($id));
 
@@ -992,11 +1044,28 @@ class RegiBaseService {
 		// it, and without it the copy's secrets could not be opened (review). The shares are not
 		// copied, so nobody else is given anything by this.
 		$c->setKeyWrap(($src->getKeyWrap() ?? '') !== '' ? (string)$src->getKeyWrap() : null);
+		// a hidden collection's copy is hidden behind the same 6-digit key; it was listed openly
+		if ($src->getSecret()) {
+			$c->setSecret(true);
+			$c->setSecretHash($src->getSecretHash());
+		}
+		$c->setMapProvider((string)($src->getMapProvider() ?? ''));
+		// a folder of its own beside the original's: with none set, no file could be added to it
+		$parent = (string)$src->getFilesFolder();
+		$slash = mb_strrpos($parent, '/');
+		$c->setFilesFolder(mb_substr($this->uniqueFolder($userId, $slash ? mb_substr($parent, 0, $slash) : $this->images->getBaseFolder($userId), $c->getName()), 0, 512));
 		$c->setSort($this->collections->maxSort($userId) + 1);
 		$c->setCreatedAt($this->now());
 		$c->setUpdatedAt($this->now());
 		$c = $this->collections->insert($c);
 		$newId = (int)$c->getId();
+		if (($c->getKeyWrap() ?? '') !== '') {
+			$this->keys->named($userId, $newId, $this->keys->collectionKeyId($src));   // the same key
+		}
+		if ($c->getSecret()) {
+			$this->markSecretOpen($newId);   // the original was opened with it to get here
+		}
+		$this->keys->later(fn () => $this->images->ensureFolderExists($userId, (string)$c->getFilesFolder()));
 		// The copy of a collection in a secret category goes into it too: filed nowhere, what
 		// it holds would be listed without the category's key.
 		$where = CategoryStore::of($this->config, $userId, $id);
@@ -1007,13 +1076,19 @@ class RegiBaseService {
 
 		if ($withRecords) {
 			$attach = $this->attachmentFields($id);
-			$newName = $c->getName();
 			$dataArray = [];
 			foreach ($this->records->findForCollection($id) as $r) {
 				$data = json_decode($r->getData() ?: '{}', true);
 				$data = is_array($data) ? $data : [];
-				if (count($attach) > 0) {
-					$data = $this->copyDataAttachments($userId, $attach, $data, $newName);
+				[$was, $copied] = $copies[(int)$r->getId()] ?? [[], []];
+				foreach ($attach as $f) {
+					$k = $f['key'];
+					// a file attached since the copies were made is only referred to
+					if (isset($data[$k], $was[$k], $copied[$k]) && $data[$k] === $was[$k] && $copied[$k] !== $was[$k]) {
+						$data[$k] = $copied[$k];
+						$file = (string)$copied[$k];
+						$this->keys->later(fn () => $this->images->moveInto($userId, $file, (string)$c->getFilesFolder()));
+					}
 				}
 				$dataArray[] = $data;
 			}
@@ -1026,7 +1101,7 @@ class RegiBaseService {
 	}
 
 	/** Duplicate any RegiBase-owned attachment files referenced in $data; returns updated $data. */
-	private function copyDataAttachments(string $userId, array $attachFields, array $data, string $collectionName): array {
+	private function copyDataAttachments(string $userId, array $attachFields, array $data): array {
 		foreach ($attachFields as $f) {
 			$v = $data[$f['key']] ?? '';
 			if ($v === '' || $v === null) {
@@ -1037,8 +1112,7 @@ class RegiBaseService {
 				if ($file === null) {
 					continue; // not RegiBase-owned or missing: keep original reference
 				}
-				$newId = $this->images->saveRaw($userId, $file['name'] ?? 'file', $file['content']);
-				$data[$f['key']] = (string)$newId;
+				$data[$f['key']] = (string)$this->images->saveRaw($userId, $file['name'] ?? 'file', $file['content']);
 			} catch (\Throwable $e) {
 				// on failure, leave the original reference in place
 			}
@@ -1161,6 +1235,10 @@ class RegiBaseService {
 	}
 
 	public function deleteCollection(string $userId, int $id, bool $deleteFolder = false, bool $trashAttachments = true): void {
+		$this->change($userId, fn () => $this->deleteCollectionNow($userId, $id, $deleteFolder, $trashAttachments));
+	}
+
+	private function deleteCollectionNow(string $userId, int $id, bool $deleteFolder = false, bool $trashAttachments = true): void {
 		$c = $this->findOwned($userId, $id);
 		$folder = (string)$c->getFilesFolder();
 		// Snapshot the whole collection (settings + fields + record data) so the
@@ -1191,6 +1269,7 @@ class RegiBaseService {
 		// older versions: the records, secret fields and all, stayed for good (review).
 		$this->journal->dropForCollections([$id]);
 		$this->shares->deleteForCollection($id);
+		$this->keys->drop($id);
 		$this->collections->delete($c);
 		// Optionally move this collection's save folder to the trash. Off by
 		// default; the caller opts in. Best-effort — never blocks the delete.
@@ -1200,7 +1279,7 @@ class RegiBaseService {
 		// the trash whole (review P18).
 		if ($deleteFolder && $folder !== '' && $this->images->isInsideBase($userId, $folder)
 			&& !$this->folderSharedByOthers($userId, $id, $folder)) {
-			$this->images->trashFolder($userId, $folder);
+			$this->keys->later(fn () => $this->images->trashFolder($userId, $folder));
 		}
 	}
 
@@ -1241,25 +1320,98 @@ class RegiBaseService {
 
 	// ---- undo / change history ----
 
-	/** List the user's snapshot history (newest first), optionally scoped to one collection. */
-	public function history(string $userId, ?int $collectionId = null, bool $withDetail = false): array {
-		if (!$withDetail) {
-			return $this->history->listForUser($userId, $collectionId);
+	/**
+	 * List the user's snapshot history (newest first), optionally scoped to one collection.
+	 * What undo needs (whole records, a whole deleted collection) is only read for the entries
+	 * whose detail is asked for: the list is read after every save.
+	 * @param list<int> $closed more collections not to be named: those of closed secret categories
+	 */
+	public function history(string $userId, ?int $collectionId = null, bool $withDetail = false, array $closed = [], ?int $limit = null, ?int $before = null): array {
+		[$ids, $names] = $this->closedCollections($userId, $closed);
+		if ($collectionId !== null && isset($ids[$collectionId])) {
+			return [];
 		}
+		$rows = $this->history->listLight($userId, $collectionId, $limit, $before);
+		$gone = $this->closedDeletions($userId, $rows);
 		$out = [];
-		$access = [];   // collection id => [fields, isOwner] or null (no access now)
-		$n = 0;
-		foreach ($this->history->listEntitiesForUser($userId, $collectionId) as $h) {
+		$want = [];
+		foreach ($rows as $h) {
+			$cid = $h->getCollectionId() !== null ? (int)$h->getCollectionId() : null;
+			if (isset($gone[(int)$h->getId()]) || ($cid !== null && isset($ids[$cid]))) {
+				continue;
+			}
 			$j = $h->jsonSerialize();
-			// what the change did, for the newest entries only: the list stays light
-			if ($n++ < self::HISTORY_DETAIL_MAX) {
-				try {
-					$j['detail'] = $this->historyDetail($userId, (string)$h->getOp(), $h->getCollectionId() !== null ? (int)$h->getCollectionId() : null, $this->history->decode($h), $access);
-				} catch (\Throwable $e) {
-					$j['detail'] = null;
+			if ($h->getOp() === 'record.transfer') {
+				foreach ($names as $n) {
+					if ($n !== '' && str_contains((string)$j['summary'], $n)) {
+						$j['summary'] = $this->l->t('Move %s records', [preg_match('/\d+/', (string)$j['summary'], $m) ? $m[0] : '']);
+						break;
+					}
 				}
 			}
+			if ($withDetail && count($want) < self::HISTORY_DETAIL_MAX) {
+				$want[(int)$h->getId()] = count($out);
+			}
 			$out[] = $j;
+		}
+		$access = [];   // collection id => [fields, isOwner] or null (no access now)
+		foreach (array_chunk(array_keys($want), 50) as $chunk) {
+			foreach ($this->history->byIds($userId, $chunk) as $h) {
+				try {
+					$d = $this->historyDetail($userId, (string)$h->getOp(), $h->getCollectionId() !== null ? (int)$h->getCollectionId() : null, $this->history->decode($h), $access);
+				} catch (\Throwable $e) {
+					$d = null;
+				}
+				$out[$want[(int)$h->getId()]]['detail'] = self::withoutNames($d, $names);
+			}
+		}
+		return $out;
+	}
+
+	/** A transfer's detail names both collections: not one that is closed. */
+	private static function withoutNames(?array $detail, array $names): ?array {
+		foreach (['from', 'to'] as $k) {
+			if (isset($detail[$k]) && is_string($detail[$k]) && in_array($detail[$k], array_map(static fn ($n) => HistoryView::cut($n), $names), true)) {
+				$detail[$k] = '';
+			}
+		}
+		return $detail;
+	}
+
+	/**
+	 * The user's own collections that are hidden and not opened in this session.
+	 * @return array{0: array<int,true>, 1: list<string>} ids, names
+	 */
+	private function closedCollections(string $userId, array $more = []): array {
+		$ids = [];
+		$names = [];
+		$more = array_flip($more);
+		foreach ($this->collections->findAllForUser($userId) as $c) {
+			$id = (int)$c->getId();
+			if (isset($more[$id]) || ($c->getSecret() && !$this->secretOpen($id))) {
+				$ids[$id] = true;
+				$names[] = (string)$c->getName();
+			}
+		}
+		return [$ids, $names];
+	}
+
+	/** Deletions of a hidden collection not opened in this session, among $rows. @return array<int,true> history ids */
+	private function closedDeletions(string $userId, array $rows): array {
+		$ids = [];
+		foreach ($rows as $h) {
+			if ($h->getOp() === 'collection.delete') {
+				$ids[] = (int)$h->getId();
+			}
+		}
+		$out = [];
+		foreach (array_chunk($ids, 20) as $chunk) {
+			foreach ($this->history->byIds($userId, $chunk) as $h) {
+				$s = $this->history->decode($h)['dump']['settings'] ?? [];
+				if (!empty($s['secret']) && !$this->secretOpen((int)($s['id'] ?? 0))) {
+					$out[(int)$h->getId()] = true;
+				}
+			}
 		}
 		return $out;
 	}
@@ -1313,6 +1465,13 @@ class RegiBaseService {
 	}
 
 	public function clearHistory(string $userId, ?int $collectionId = null): void {
+		$this->change($userId, fn () => $this->clearHistoryNow($userId, $collectionId), $collectionId);
+	}
+
+	private function clearHistoryNow(string $userId, ?int $collectionId = null): void {
+		// What somebody else's undo has to know (that a record was changed after their own change)
+		// outlives the entry itself, without its values.
+		$this->history->leaveMarks($userId, $collectionId, array_map(fn ($c) => (int)$c->getId(), $this->collections->findAllForUser($userId)));
 		$this->history->clearForUser($userId, $collectionId);
 		// The held attachments are the owner's, kept for the owner's undo history: only the
 		// owner clearing their own history of the collection lets them go. Anybody naming
@@ -1345,6 +1504,10 @@ class RegiBaseService {
 	 * gone afterwards, and so are the snapshots of the collection (owner, 2026-09-29).
 	 */
 	public function restoreSessionVersion(string $userId, int $collectionId, int $versionId): array {
+		return $this->change($userId, fn () => $this->restoreSessionVersionNow($userId, $collectionId, $versionId));
+	}
+
+	private function restoreSessionVersionNow(string $userId, int $collectionId, int $versionId): array {
 		$c = $this->findOwned($userId, $collectionId);
 		$this->assertEditable($c);
 		$vers = $this->journal->fromUp($collectionId, $versionId);
@@ -1353,6 +1516,7 @@ class RegiBaseService {
 		}
 		$remap = [];
 		$put = 0;
+		$kept = 0;   // records moved away and worked on since: left where they are
 		$this->journal->suspend(true);
 		try {
 			foreach ($vers as $v) {
@@ -1366,6 +1530,7 @@ class RegiBaseService {
 					}
 					if ($it['kind'] === 'new') {
 						if ($cur !== null && (int)$cur->getCollectionId() === $collectionId) {
+							$this->versions->drop((int)$cur->getId());
 							$this->records->delete($cur);
 							$put++;
 						}
@@ -1378,8 +1543,12 @@ class RegiBaseService {
 					if (!empty($pre['moved_to'])) {
 						try {
 							$copy = $this->records->find((int)$pre['moved_to']);
-							if ((int)$copy->getCollectionId() !== $collectionId) {
-								$movedInto = (string)$this->collections->findById((int)$copy->getCollectionId())->getFilesFolder();
+							$there = (int)$copy->getCollectionId() !== $collectionId ? $this->collections->findById((int)$copy->getCollectionId()) : null;
+							if ($there !== null && ($there->getLocked() || (string)$copy->getUpdatedAt() !== (string)$copy->getCreatedAt())) {
+								$kept++;
+							} elseif ($there !== null) {
+								$movedInto = (string)$there->getFilesFolder();
+								$this->versions->drop((int)$copy->getId());
 								$this->records->delete($copy);
 							}
 						} catch (DoesNotExistException $e) {
@@ -1410,8 +1579,11 @@ class RegiBaseService {
 				if ($v['fields_before'] !== null && $v['fields_before'] !== '') {
 					$fields = json_decode((string)$v['fields_before'], true);
 					if (is_array($fields)) {
+						$fields = $this->keepSecretFields($collectionId, $fields);
+						$now = $this->fieldsJson($collectionId);
 						$this->fields->deleteForCollection($collectionId);
 						$this->restoreFields($collectionId, $fields);
+						$this->fieldsMadeSecret($userId, $collectionId, $now);
 					}
 				}
 			}
@@ -1421,11 +1593,28 @@ class RegiBaseService {
 		$this->journal->dropFromUp($collectionId, $versionId);
 		$this->history->clearCollection($collectionId);
 		$this->purgeHeld($collectionId);
-		return ['records' => $put, 'versions' => count($vers)];
+		return ['records' => $put, 'versions' => count($vers), 'kept' => $kept];
 	}
 
-	public function undo(string $userId, ?int $collectionId = null, bool $createNew = false): array {
-		$batch = $this->history->nextUndoBatch($userId, $collectionId); // newest-first
+	/** Records an undo left as they are, because somebody else has changed them since. */
+	private int $undoKept = 0;
+
+	/** @param list<int> $closed collections of closed secret categories: their changes are passed over */
+	public function undo(string $userId, ?int $collectionId = null, bool $createNew = false, array $closed = []): array {
+		[$ids] = $this->closedCollections($userId, $closed);
+		if ($collectionId !== null && isset($ids[$collectionId])) {
+			throw new DoesNotExistException('no access to collection');
+		}
+		$owner = $collectionId ?? $this->history->nextCollection($userId, array_keys($ids));
+		return $this->change($userId, fn () => $this->undoNow($userId, $collectionId, $createNew, array_keys($ids)), $owner);
+	}
+
+	private function undoNow(string $userId, ?int $collectionId, bool $createNew, array $closed): array {
+		$this->undoKept = 0;
+		$batch = $this->history->nextUndoBatch($userId, $collectionId, $closed); // newest-first
+		while ($batch && $collectionId === null && $this->closedDeletions($userId, $batch) !== []) {
+			$batch = $this->history->nextUndoBatch($userId, null, $closed, (int)end($batch)->getId());
+		}
 		if (!$batch) {
 			return ['undone' => 0];
 		}
@@ -1436,41 +1625,20 @@ class RegiBaseService {
 		$reason = null;
 		$recovered = [];
 		foreach ($batch as $entry) {
-			$p = $this->history->decode($entry);
-			if (($p['kind'] ?? '') === 'none') {
-				// the other half of a move, kept in the collection it left: it changes nothing,
-				// so it is not counted (a refused move was reported as one change undone)
-				$this->history->markUndone($entry);
-				continue;
-			}
 			try {
-				try {
-					$cid = $this->applyInverse($userId, $p);
-				} catch (UndoTargetGoneException $e) {
-					// Where the records go back to is gone. Its deletion still waiting to be undone
-					// brings it back first; without it, a new collection is made only when the
-					// person said yes (owner, 2026-11-06). Then the change is undone into it.
-					$rec = $this->recoverUndoTarget($userId, $e->collectionId, $createNew, $p);
-					if ($rec === null) {
-						// nothing changed and the change stays in the history, so it can be asked again
-						return ['undone' => $done, 'refused' => 1, 'refused_reason' => 'target_gone', 'can_create' => true,
-							'summary' => $summary, 'collection_id' => $collectionId];
-					}
-					$recovered[] = $rec;
-					$entry = $this->history->reload($userId, $entry);
-					$cid = $this->applyInverse($userId, $this->history->decode($entry));
+				$cid = $this->undoEntry($userId, $entry, $createNew, $recovered);
+				if ($cid === false) {
+					continue;
 				}
-				if ($cid !== null) {
-					$collectionId = $cid;
-				}
+				$collectionId = $cid ?? $collectionId;
 			} catch (UndoTargetGoneException $e) {
-				$refused++;   // nothing was changed: where it would go back to is gone
-				$reason = 'target_gone';
+				// where it would go back to is gone; nothing changed and the change stays in the
+				// history, so it can be asked again (owner, 2026-11-06)
+				return ['undone' => $done, 'refused' => 1, 'refused_reason' => 'target_gone', 'can_create' => true,
+					'summary' => $summary, 'collection_id' => $collectionId];
 			} catch (ForbiddenException|LockedException $e) {
 				$refused++;   // no longer allowed there (share taken away, lowered, or locked)
-				$reason = $reason ?? 'forbidden';
-			} catch (\Throwable $e) {
-				// keep going; still mark undone so we never loop on a bad entry
+				$reason = 'forbidden';
 			}
 			$this->history->markUndone($entry);
 			$done++;
@@ -1482,7 +1650,39 @@ class RegiBaseService {
 		if ($recovered) {
 			$out['recovered'] = $recovered;
 		}
+		if ($this->undoKept > 0) {
+			$out['kept'] = $this->undoKept;
+		}
 		return $out;
+	}
+
+	/**
+	 * Undo one entry. An error nobody expected goes on to the caller, and everything done so
+	 * far is taken back: it used to be passed over and the entry counted as undone, so what
+	 * had not come back could never be brought back.
+	 * @return int|null|false the collection changed; false for the half of a move that changes nothing
+	 */
+	private function undoEntry(string $userId, HistoryEntity $entry, bool $createNew, array &$recovered): int|null|false {
+		$p = $this->history->decode($entry);
+		if (($p['kind'] ?? '') === 'none') {
+			// the other half of a move, kept in the collection it left: it changes nothing,
+			// so it is not counted (a refused move was reported as one change undone)
+			$this->history->markUndone($entry);
+			return false;
+		}
+		try {
+			return $this->applyInverse($userId, $p, (int)$entry->getId());
+		} catch (UndoTargetGoneException $e) {
+			// Where the records go back to is gone. Its deletion still waiting to be undone
+			// brings it back first; without it, a new collection is made only when the
+			// person said yes (owner, 2026-11-06). Then the change is undone into it.
+			$rec = $this->recoverUndoTarget($userId, $e->collectionId, $createNew, $p);
+			if ($rec === null) {
+				throw $e;
+			}
+			$recovered[] = $rec;
+			return $this->applyInverse($userId, $this->history->decode($this->history->reload($userId, $entry)), (int)$entry->getId());
+		}
 	}
 
 	/**
@@ -1496,10 +1696,7 @@ class RegiBaseService {
 		if ($goneId <= 0) {
 			return null;
 		}
-		foreach ($this->history->listEntitiesForUser($userId, null) as $h) {
-			if ($h->getUndone()) {
-				continue;
-			}
+		foreach ($this->history->pendingDeletions($userId) as $h) {
 			$q = $this->history->decode($h);
 			if (($q['kind'] ?? '') === 'recreate_collection' && (int)($q['dump']['settings']['id'] ?? 0) === $goneId) {
 				$nid = (int)$this->recreateCollection($userId, is_array($q['dump'] ?? null) ? $q['dump'] : []);
@@ -1548,30 +1745,27 @@ class RegiBaseService {
 	 * @return array{undone:int, collection_id:int}
 	 */
 	public function undoDownTo(string $userId, int $collectionId, int $targetId): array {
+		if (isset($this->closedCollections($userId)[0][$collectionId])) {
+			throw new DoesNotExistException('no access to collection');
+		}
+		return $this->change($userId, fn () => $this->undoDownToNow($userId, $collectionId, $targetId), $collectionId);
+	}
+
+	private function undoDownToNow(string $userId, int $collectionId, int $targetId): array {
+		$this->undoKept = 0;
 		$done = 0;
 		$refused = 0;
 		$reason = null;
+		$recovered = [];
 		for ($i = 0; $i < 100000; $i++) { // hard cap; the id guard is the real terminator
 			$batch = $this->history->nextUndoBatch($userId, $collectionId);
 			if (!$batch || (int)$batch[0]->getId() < $targetId) {
 				break;
 			}
 			foreach ($batch as $entry) {
-				$p = $this->history->decode($entry);
-				if (($p['kind'] ?? '') === 'none') {
-					$this->history->markUndone($entry);
-					continue;
-				}
 				try {
-					try {
-						$this->applyInverse($userId, $p);
-					} catch (UndoTargetGoneException $e) {
-						// its collection's deletion, still waiting to be undone, brings it back first
-						if ($this->recoverUndoTarget($userId, $e->collectionId, false, $p) === null) {
-							throw $e;
-						}
-						$entry = $this->history->reload($userId, $entry);
-						$this->applyInverse($userId, $this->history->decode($entry));
+					if ($this->undoEntry($userId, $entry, false, $recovered) === false) {
+						continue;
 					}
 				} catch (UndoTargetGoneException $e) {
 					$refused++;
@@ -1579,8 +1773,6 @@ class RegiBaseService {
 				} catch (ForbiddenException|LockedException $e) {
 					$refused++;
 					$reason = $reason ?? 'forbidden';
-				} catch (\Throwable $e) {
-					// keep going; still mark undone so we never loop on a bad entry
 				}
 				$this->history->markUndone($entry);
 				$done++;
@@ -1590,7 +1782,68 @@ class RegiBaseService {
 		if ($reason !== null) {
 			$out['refused_reason'] = $reason;
 		}
+		if ($this->undoKept > 0) {
+			$out['kept'] = $this->undoKept;
+		}
 		return $out;
+	}
+
+	/**
+	 * Data as an undo would leave it: only what the change being undone had changed goes back,
+	 * and of that only what is still as it left it. What somebody else wrote since stays, and
+	 * is counted.
+	 * @param array $p the entry: data (before it), after (what it changed, and to what; missing
+	 *        in entries made before 0.26.2)
+	 */
+	private function takeBack(array $p, array $now, int $cid, int $entryId, string $userId): array {
+		$before = is_array($p['data'] ?? null) ? $p['data'] : [];
+		$others = $this->history->changedByOthers($cid, $entryId, $userId, (int)$p['id']);
+		$after = is_array($p['after'] ?? null) ? $p['after'] : null;
+		if ($after === null) {
+			if ($others === []) {
+				return $before;
+			}
+			// how this change left the record is what the next change found; not known when that
+			// was somebody who has cleared their history: then every field they touched stays
+			$next = $others[0]['data'] ?? null;
+			$after = self::changedTo($before, $next ?? $now);
+			if ($next === null) {
+				$theirs = array_intersect_key($after, array_flip($others[0]['keys'] ?? array_keys($after)));
+				$after = array_diff_key($after, $theirs);
+			}
+		}
+		$enc = static fn ($v): bool => is_string($v) && str_starts_with($v, 'rbenc1:');
+		$left = !empty($theirs);
+		foreach ($after as $k => $v) {
+			$k = (string)$k;
+			$cur = $now[$k] ?? null;
+			$same = $cur === $v
+				// encrypted again since (a key change, a value encrypted later): the same value, unless
+				// somebody else has been at it
+				|| ($enc($cur) && $others === [] && !$this->shares->collectionIsShared($cid));
+			if (!$same) {
+				$left = $left || $cur !== ($before[$k] ?? null);
+				continue;
+			}
+			if (array_key_exists($k, $before)) {
+				$now[$k] = $before[$k];
+			} else {
+				unset($now[$k]);
+			}
+		}
+		if ($left) {
+			$this->undoKept++;
+		}
+		return $now;
+	}
+
+	/** Whether somebody else has changed the record since: then taking it away would take that with it. */
+	private function keepForOthers(int $cid, int $entryId, string $userId, int $recordId): bool {
+		if ($this->history->changedByOthers($cid, $entryId, $userId, $recordId) === []) {
+			return false;
+		}
+		$this->undoKept++;
+		return true;
 	}
 
 	/**
@@ -1638,12 +1891,15 @@ class RegiBaseService {
 	}
 
 	/** Apply a single inverse payload. Returns the affected collection id if known. */
-	private function applyInverse(string $userId, array $p): ?int {
+	private function applyInverse(string $userId, array $p, int $entryId): ?int {
 		switch ($p['kind'] ?? '') {
 			case 'del_record':
 				try {
 					$r = $this->records->find((int)$p['id']);
 					$this->undoMayWrite($userId, (int)$r->getCollectionId());
+					if ($this->keepForOthers((int)$r->getCollectionId(), $entryId, $userId, (int)$r->getId())) {
+						return (int)$r->getCollectionId();
+					}
 					$this->versions->drop((int)$r->getId());
 					$this->records->delete($r);
 				} catch (DoesNotExistException $e) {
@@ -1657,7 +1913,7 @@ class RegiBaseService {
 				}
 				$cid = (int)$r->getCollectionId();
 				[$uc, , , $ushare] = $this->undoMayWrite($userId, $cid);
-				$data = is_array($p['data'] ?? null) ? $p['data'] : [];
+				$data = $this->takeBack($p, json_decode($r->getData() ?: '{}', true) ?: [], $cid, $entryId, $userId);
 				$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($cid));
 				if ((string)$uc->getUserId() !== $userId) {
 					// somebody it is shared with: the attachments stay the owner's as they are now
@@ -1675,7 +1931,7 @@ class RegiBaseService {
 					$data = $this->keepHiddenSecrets($userId, $uc, $ushare, $fieldsJson, $data, $cur);
 				}
 				$r->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
-				$r->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
+				$r->setReading($this->readingOf($fieldsJson, $data));
 				$r->setUpdatedAt($this->now());
 				$this->records->update($r);
 				$this->unholdAttachments($cid, $data);
@@ -1717,8 +1973,11 @@ class RegiBaseService {
 					try {
 						$r = $this->records->find((int)$id);
 						$this->undoMayWrite($userId, (int)$r->getCollectionId());
+						if ($this->keepForOthers((int)$r->getCollectionId(), $entryId, $userId, (int)$r->getId())) {
+							continue;
+						}
 						$this->versions->drop((int)$r->getId());
-					$this->records->delete($r);
+						$this->records->delete($r);
 					} catch (DoesNotExistException $e) {
 					}
 				}
@@ -1728,15 +1987,21 @@ class RegiBaseService {
 				if ($cid > 0) {
 					$this->undoOwnerOnly($userId, $cid);
 					$before = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($cid));
+					$back = $this->keepSecretFields($cid, is_array($p['fields'] ?? null) ? $p['fields'] : []);
 					$this->fields->deleteForCollection($cid);
-					$this->restoreFields($cid, is_array($p['fields'] ?? null) ? $p['fields'] : []);
+					$this->restoreFields($cid, $back);
 					$this->dropForeignInNewAttachFields($userId, $cid, $before);
+					$this->fieldsMadeSecret($userId, $cid, $before);
 				}
 				return $cid ?: null;
 			case 'del_collection':
 				$id = (int)($p['id'] ?? 0);
 				try {
 					$c = $this->findOwned($userId, $id);   // the owner only
+					if ($this->history->changedByOthers($id, $entryId, $userId, null) !== []) {
+						$this->undoKept++;   // somebody else has worked in it: it stays
+						return $id;
+					}
 					$this->fields->deleteForCollection($id);
 					foreach ($this->records->findForCollection($id) as $r) {
 						$this->versions->drop((int)$r->getId());
@@ -1744,7 +2009,9 @@ class RegiBaseService {
 					$this->records->deleteForCollection($id);
 					$this->journal->dropForCollections([$id]);   // its versions by session go too (review)
 					$this->shares->deleteForCollection($id);
+					$this->keys->drop($id);
 					$this->collections->delete($c);
+					$this->history->emptyCollection($id);
 				} catch (DoesNotExistException $e) {
 				}
 				return null;
@@ -1756,18 +2023,26 @@ class RegiBaseService {
 			case 'undo_transfer':
 				// a move whose source collection is gone: the copies stay where they are
 				$this->assertUndoTargetsExist(is_array($p['restore'] ?? null) ? $p['restore'] : []);
-				foreach (($p['createdIds'] ?? []) as $id) {
+				$restore = is_array($p['restore'] ?? null) ? array_values($p['restore']) : [];
+				$made = is_array($p['createdIds'] ?? null) ? array_values($p['createdIds']) : [];
+				foreach ($made as $i => $id) {
 					try {
 						$r = $this->records->find((int)$id);
 						$this->undoOwnerOnly($userId, (int)$r->getCollectionId());
+						if ($this->keepForOthers((int)$r->getCollectionId(), $entryId, $userId, (int)$r->getId())) {
+							if (count($restore) === count($made)) {
+								$restore[$i] = null;   // it stays where it was moved to, once
+							}
+							continue;
+						}
 						$this->versions->drop((int)$r->getId());
-					$this->records->delete($r);
+						$this->records->delete($r);
 					} catch (DoesNotExistException $e) {
 					}
 				}
 				$to = (string)($p['toFolder'] ?? '');
 				$cid = null;
-				foreach (($p['restore'] ?? []) as $rec) {
+				foreach (array_filter($restore) as $rec) {
 					$rec = is_array($rec) ? $rec : [];
 					$cid = $this->reinsertRecord($rec) ?? $cid;
 					$this->bringAttachmentsBack((int)($rec['collectionId'] ?? 0), is_array($rec['data'] ?? null) ? $rec['data'] : [], $to);
@@ -1788,7 +2063,7 @@ class RegiBaseService {
 		$e = new RecordEntity();
 		$e->setCollectionId($cid);
 		$e->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
-		$e->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
+		$e->setReading($this->readingOf($fieldsJson, $data));
 		$e->setSort((int)($rec['sort'] ?? ($this->records->maxSort($cid) + 1)));
 		$e->setCreatedAt((string)($rec['createdAt'] ?? $this->now()));
 		$e->setUpdatedAt($this->now());
@@ -1894,6 +2169,9 @@ class RegiBaseService {
 		$c->setUpdatedAt($this->now());
 		$c = $this->collections->insert($c);
 		$nid = (int)$c->getId();
+		if (($c->getKeyWrap() ?? '') !== '') {
+			$this->keys->named($userId, $nid);
+		}
 		// filed again before anything is put into it: a secret category hides it by its id
 		foreach ((is_array($dump['categories'] ?? null) ? $dump['categories'] : []) as $uid => $where) {
 			if (is_array($where)) {
@@ -1926,17 +2204,20 @@ class RegiBaseService {
 	}
 
 	public function replaceFields(string $userId, int $id, array $fields, ?string $grp = null): array {
+		return $this->change($userId, fn () => $this->replaceFieldsNow($userId, $id, $fields, $grp));
+	}
+
+	private function replaceFieldsNow(string $userId, int $id, array $fields, ?string $grp = null): array {
 		$this->assertEditable($this->findOwned($userId, $id)); // ownership + not locked
 		$oldFields = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($id));
 		$this->journal->fieldsBefore($id, $oldFields);
 		$this->rec($userId, 'fields.replace', $id, $this->l->t('Edit fields'), self::withView(['kind' => 'restore_fields', 'collectionId' => $id, 'fields' => $oldFields], fn () => HistoryView::fieldsView($oldFields, $fields)), $grp);
 		// Old fields out and new ones in as one write: a field that failed to insert used to
 		// leave the collection with no fields at all (review).
-		$this->atomic(function () use ($id, $fields): void {
-			$this->fields->deleteForCollection($id);
-			$this->insertFields($id, $fields);
-		});
+		$this->fields->deleteForCollection($id);
+		$this->insertFields($id, $fields);
 		$this->dropForeignInNewAttachFields($userId, $id, $oldFields);
+		$this->fieldsMadeSecret($userId, $id, $oldFields);
 		return $this->getCollection($userId, $id);
 	}
 
@@ -2055,16 +2336,7 @@ class RegiBaseService {
 	}
 
 	private function computeReading(string $title): string {
-		// NOTE: furigana auto-generation (kuromoji/MeCab) is not yet ported to PHP.
-		// For now normalise the title: katakana -> hiragana, lowercase ASCII.
-		$s = trim($title);
-		if ($s === '') {
-			return '';
-		}
-		if (function_exists('mb_convert_kana')) {
-			$s = mb_convert_kana($s, 'c'); // katakana -> hiragana
-		}
-		return function_exists('mb_strtolower') ? mb_strtolower($s) : strtolower($s);
+		return Reading::norm($title);
 	}
 
 	/** Longest regular expression a search takes, and its backtracking bound (review P13). */
@@ -2299,6 +2571,10 @@ class RegiBaseService {
 
 	/** @param bool $secretsLater the AI tools: they never write a secret value, the person types it on the page later */
 	public function createRecord(string $userId, int $collectionId, array $data, bool $secretsLater = false, ?string $grp = null): array {
+		return $this->change($userId, fn () => $this->createRecordNow($userId, $collectionId, $data, $secretsLater, $grp), $collectionId);
+	}
+
+	private function createRecordNow(string $userId, int $collectionId, array $data, bool $secretsLater = false, ?string $grp = null): array {
 		$this->requireEditable($userId, $collectionId, self::PERM_EDIT);
 		$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($collectionId));
 		$this->assertRequired($fieldsJson, $data, [], true, $secretsLater);
@@ -2306,10 +2582,11 @@ class RegiBaseService {
 		$this->assertAttachmentsKept($userId, $this->collections->findById($collectionId), $fieldsJson, $data, []);
 		$this->checkAttachments($userId, $fieldsJson, $data, []);
 		$data = $this->keepForeignKeys($userId, $this->collections->findById($collectionId), $fieldsJson, $data, []);
+		$this->keys->check($this->collections->findById($collectionId), $fieldsJson, $data);
 		$e = new RecordEntity();
 		$e->setCollectionId($collectionId);
 		$e->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
-		$e->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
+		$e->setReading($this->readingOf($fieldsJson, $data));
 		$e->setSort($this->records->maxSort($collectionId) + 1);
 		$e->setCreatedAt($this->now());
 		$e->setUpdatedAt($this->recordNow());
@@ -2319,6 +2596,10 @@ class RegiBaseService {
 	}
 
 	public function updateRecord(string $userId, int $id, array $data, ?string $grp = null, bool $noHistory = false, bool $manualVersion = false, ?string $base = null, bool $checkRules = true, array $released = []): array {
+		return $this->change($userId, fn () => $this->updateRecordNow($userId, $id, $data, $grp, $noHistory, $manualVersion, $base, $checkRules, $released), null, $id);
+	}
+
+	private function updateRecordNow(string $userId, int $id, array $data, ?string $grp = null, bool $noHistory = false, bool $manualVersion = false, ?string $base = null, bool $checkRules = true, array $released = []): array {
 		[$r, $c, , $share] = $this->recordWithPerm($userId, $id, self::PERM_EDIT);
 		$this->assertEditable($c);
 		// $base: when the writer opened the record. Somebody else's save since then is not
@@ -2335,6 +2616,7 @@ class RegiBaseService {
 		$this->checkAttachments($userId, $fieldsJson, $data, $oldData);
 		$data = $this->keepForeignKeys($userId, $c, $fieldsJson, $data, $oldData);
 		$data = $this->keepHiddenSecrets($userId, $c, $share, $fieldsJson, $data, $oldData);
+		$this->keys->check($c, $fieldsJson, $data, $oldData);
 		// after the hidden secrets are put back: a share that cannot see them does not send them
 		if ($checkRules) {
 			// $released: fields the owner is removing or changing the type of; their values are
@@ -2347,22 +2629,33 @@ class RegiBaseService {
 		}
 		$oldReading = (string)$r->getReading();
 		$r->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
-		$r->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
+		$r->setReading($this->readingOf($fieldsJson, $data));
 		$r->setUpdatedAt($this->recordNow());
+		// A page only putting plain secret values under the key: no version keeps the plain text.
+		$quiet = $noHistory && self::onlyEncrypts($fieldsJson, $oldData, $data) && !$this->journal->suspended();
+		if ($quiet) {
+			$this->journal->suspend(true);
+		}
 		// Written only if nobody saved since $base, in the same statement: reading updated_at
 		// and then writing let two saves at the same moment both pass (review J18).
-		if ($base !== null && $base !== '') {
-			if ($this->records->updateIfUnchanged($r, $base) === 0) {
-				throw new ConflictException('conflict');
+		try {
+			if ($base !== null && $base !== '') {
+				if ($this->records->updateIfUnchanged($r, $base) === 0) {
+					throw new ConflictException('conflict');
+				}
+			} else {
+				$this->records->update($r);
 			}
-		} else {
-			$this->records->update($r);
+		} finally {
+			if ($quiet) {
+				$this->journal->suspend(false);
+			}
 		}
 		// Silent updates (automatic re-encryption of secret fields) are not user
 		// edits and must not enter the snapshot history — undoing one would revert
 		// the encryption and expose the plaintext.
 		if (!$noHistory) {
-			$this->rec($userId, 'record.update', (int)$c->getId(), $this->l->t('Edited: %s', [$this->summaryTitle($fieldsJson, $data)]), self::withView(['kind' => 'set_data', 'id' => $id, 'data' => $oldData], fn () => HistoryView::editView($fieldsJson, $oldData, $data)), $grp);
+			$this->rec($userId, 'record.update', (int)$c->getId(), $this->l->t('Edited: %s', [$this->summaryTitle($fieldsJson, $data)]), self::withView(['kind' => 'set_data', 'id' => $id, 'data' => $oldData, 'after' => self::changedTo($oldData, $data)], fn () => HistoryView::editView($fieldsJson, $oldData, $data)), $grp);
 			// A numbered version of the record as it stood just before this write,
 			// kept beside it the way EditBase keeps versions beside a document —
 			// independent of the account-wide undo log above, and surviving past
@@ -2373,11 +2666,7 @@ class RegiBaseService {
 			$owner = (string)$c->getUserId();
 			$keep = $this->versions->keep($owner);
 			if ($keep > 0 && $oldData !== [] && ($manualVersion || $this->versions->when($owner) === 'auto')) {
-				try {
-					$this->versions->take($id, ['data' => $oldData, 'reading' => $oldReading], $keep);
-				} catch (\Throwable $e) {
-					// A version that cannot be taken must not cost the writer their save.
-				}
+				$this->keys->part(fn () => $this->versions->take($id, ['data' => $oldData, 'reading' => $oldReading], $keep));   // must not cost the writer their save
 			}
 		}
 		// trash attachments that were replaced or cleared by this edit
@@ -2386,11 +2675,89 @@ class RegiBaseService {
 				$old = $oldData[$f['key']] ?? '';
 				$new = $data[$f['key']] ?? '';
 				if ($old !== '' && (string)$old !== (string)$new) {
-					$this->images->holdIfOwned($userId, (string)$old, (string)$c->getFilesFolder());
+					$this->keys->later(fn () => $this->images->holdIfOwned($userId, (string)$old, (string)$c->getFilesFolder()));
 				}
 			}
 		}
 		return $this->getRecord($userId, $id);
+	}
+
+	/** Whether the only difference is secret values that were plain text and are encrypted now. */
+	private static function onlyEncrypts(array $fieldsJson, array $old, array $new): bool {
+		$secret = [];
+		foreach ($fieldsJson as $f) {
+			$secret[(string)$f['key']] = !empty($f['secret']);
+		}
+		foreach ($old + $new as $k => $v) {
+			$a = $old[$k] ?? null;
+			$b = $new[$k] ?? null;
+			if ($a !== $b && !(!empty($secret[(string)$k]) && is_string($a) && !str_starts_with($a, 'rbenc1:') && is_string($b) && str_starts_with($b, 'rbenc1:'))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** What an edit changed: field => its new value (null: taken out). Undo looks at it to tell its own change from a later one. */
+	private static function changedTo(array $old, array $new): array {
+		$out = [];
+		foreach ($old + $new as $k => $v) {
+			if (($old[$k] ?? null) !== ($new[$k] ?? null)) {
+				$out[(string)$k] = $new[$k] ?? null;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Fields that have become secret: their values leave the readings and the snapshot list,
+	 * which nobody encrypts. The values themselves are encrypted by the page.
+	 */
+	private function fieldsMadeSecret(string $userId, int $cid, array $before): void {
+		$open = [];
+		$titles = false;
+		$first = true;
+		foreach ($before as $f) {
+			if (empty($f['secret'])) {
+				$open[(string)$f['key']] = !empty($f['is_title']) || $first;
+			}
+			$first = false;
+		}
+		$made = [];
+		foreach ($this->fieldsJson($cid) as $f) {
+			if (!empty($f['secret']) && isset($open[(string)$f['key']])) {
+				$made[] = (string)$f['key'];
+				$titles = $titles || $open[(string)$f['key']];
+			}
+		}
+		if ($made === []) {
+			return;
+		}
+		$this->sweep->readings((string)$this->collections->findById($cid)->getUserId(), [$cid]);
+		$this->sweep->madeSecret($cid, $made, $titles, fn (string $op): ?string => match ($op) {
+			'record.create' => $this->l->t('Added: %s', ['•••']),
+			'record.update' => $this->l->t('Edited: %s', ['•••']),
+			'record.delete' => $this->l->t('Deleted: %s', ['•••']),
+			default => null,
+		});
+	}
+
+	/**
+	 * Fields as an undo puts them back, except that one which is secret now and still holds
+	 * encrypted values stays secret: they would show as ciphertext, and what is typed beside
+	 * them would be stored as plain text.
+	 */
+	private function keepSecretFields(int $cid, array $fields): array {
+		$now = [];
+		foreach ($this->fieldsJson($cid) as $f) {
+			$now[(string)$f['key']] = !empty($f['secret']);
+		}
+		foreach ($fields as $i => $f) {
+			if (is_array($f) && empty($f['secret']) && !empty($now[(string)($f['key'] ?? '')]) && $this->sweep->hasCiphertext($cid, (string)$f['key'])) {
+				$fields[$i]['secret'] = true;
+			}
+		}
+		return $fields;
 	}
 
 	// ---- per-record version history ----
@@ -2448,6 +2815,10 @@ class RegiBaseService {
 	 * that version), so restoring can itself be undone either way.
 	 */
 	public function restoreRecordVersion(string $userId, int $id, int $number): array {
+		return $this->change($userId, fn () => $this->restoreRecordVersionNow($userId, $id, $number), null, $id);
+	}
+
+	private function restoreRecordVersionNow(string $userId, int $id, int $number): array {
 		[, $c] = $this->recordWithPerm($userId, $id, self::PERM_EDIT);
 		$this->assertEditable($c);
 		$snap = $this->versions->read($id, $number);
@@ -2480,6 +2851,10 @@ class RegiBaseService {
 	 *         _base); those are left as they are (review J18)
 	 */
 	public function bulkUpdateRecords(string $userId, int $collectionId, array $updates, ?string $grp = null): array {
+		return $this->change($userId, fn () => $this->bulkUpdateRecordsNow($userId, $collectionId, $updates, $grp), $collectionId);
+	}
+
+	private function bulkUpdateRecordsNow(string $userId, int $collectionId, array $updates, ?string $grp = null): array {
 		[$c, , , $share] = $this->requireEditable($userId, $collectionId, self::PERM_EDIT); // owner/edit + not locked
 		// versions follow the owner's setting, as in updateRecord (review P22)
 		$owner = (string)$c->getUserId();
@@ -2503,6 +2878,7 @@ class RegiBaseService {
 				$this->assertRequired($fieldsJson, $this->keepHiddenSecrets($userId, $c, $share, $fieldsJson, $u['data'], $old), $old, false);
 				$this->assertAttachmentsKept($userId, $c, $fieldsJson, $u['data'], $old);
 				$this->checkAttachments($userId, $fieldsJson, $u['data'], $old);
+				$this->keys->check($c, $fieldsJson, $u['data'], $old);
 			}
 		}
 		foreach ($updates as $u) {
@@ -2528,7 +2904,7 @@ class RegiBaseService {
 			$data = $this->keepHiddenSecrets($userId, $c, $share, $fieldsJson, $data, $oldData);
 			$oldReading = (string)$r->getReading();
 			$r->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
-			$r->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
+			$r->setReading($this->readingOf($fieldsJson, $data));
 			$r->setUpdatedAt($now);
 			$base = isset($u['_base']) && is_string($u['_base']) ? $u['_base'] : '';
 			if ($base !== '') {
@@ -2539,19 +2915,15 @@ class RegiBaseService {
 			} else {
 				$this->records->update($r);
 			}
-			$this->rec($userId, 'record.update', $collectionId, $this->l->t('Edited: %s', [$this->summaryTitle($fieldsJson, $data)]), self::withView(['kind' => 'set_data', 'id' => $id, 'data' => $oldData], fn () => HistoryView::editView($fieldsJson, $oldData, $data)), $grp);
+			$this->rec($userId, 'record.update', $collectionId, $this->l->t('Edited: %s', [$this->summaryTitle($fieldsJson, $data)]), self::withView(['kind' => 'set_data', 'id' => $id, 'data' => $oldData, 'after' => self::changedTo($oldData, $data)], fn () => HistoryView::editView($fieldsJson, $oldData, $data)), $grp);
 			if ($autoVersion && $oldData !== []) {
-				try {
-					$this->versions->take($id, ['data' => $oldData, 'reading' => $oldReading], $keep);
-				} catch (\Throwable $e) {
-					// a version that cannot be taken must not cost the writer their save
-				}
+				$this->keys->part(fn () => $this->versions->take($id, ['data' => $oldData, 'reading' => $oldReading], $keep));   // must not cost the writer their save
 			}
 			foreach ($attach as $f) {
 				$old = $oldData[$f['key']] ?? '';
 				$new = $data[$f['key']] ?? '';
 				if ($old !== '' && (string)$old !== (string)$new) {
-					$this->images->holdIfOwned($userId, (string)$old, (string)$c->getFilesFolder());
+					$this->keys->later(fn () => $this->images->holdIfOwned($userId, (string)$old, (string)$c->getFilesFolder()));
 				}
 			}
 			$n++;
@@ -2576,12 +2948,21 @@ class RegiBaseService {
 	}
 
 	public function deleteRecord(string $userId, int $id): void {
+		$this->change($userId, fn () => $this->deleteRecordNow($userId, $id), null, $id);
+	}
+
+	private function deleteRecordNow(string $userId, int $id): void {
 		$snap = $this->deleteRecordCapture($userId, $id);
 		$fj = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection((int)$snap['collectionId']));
 		$this->rec($userId, 'record.delete', $snap['collectionId'], $this->l->t('Deleted: %s', [$this->summaryTitle($fj, $snap['data'])]), ['kind' => 'reinsert', 'record' => $snap]);
 	}
 
 	public function deleteRecords(string $userId, array $ids): int {
+		$first = $ids === [] ? null : (int)reset($ids);
+		return $this->change($userId, fn () => $this->deleteRecordsNow($userId, $ids), null, $first);
+	}
+
+	private function deleteRecordsNow(string $userId, array $ids): int {
 		$snaps = [];
 		$cid = null;
 		foreach ($ids as $id) {
@@ -2609,6 +2990,10 @@ class RegiBaseService {
 	 * @return int number of records whose position actually changed
 	 */
 	public function reorderRecords(string $userId, int $collectionId, array $orderedIds): int {
+		return $this->change($userId, fn () => $this->reorderRecordsNow($userId, $collectionId, $orderedIds), $collectionId);
+	}
+
+	private function reorderRecordsNow(string $userId, int $collectionId, array $orderedIds): int {
 		$this->requireEditable($userId, $collectionId, self::PERM_EDIT);
 		$records = $this->records->findForCollection($collectionId);
 		$byId = [];
@@ -2656,6 +3041,10 @@ class RegiBaseService {
 	 * Skips keys that already exist; forces is_title=false. Returns keys added.
 	 */
 	public function appendFields(string $userId, int $collectionId, array $fields): array {
+		return $this->change($userId, fn () => $this->appendFieldsNow($userId, $collectionId, $fields));
+	}
+
+	private function appendFieldsNow(string $userId, int $collectionId, array $fields): array {
 		$this->assertEditable($this->findOwned($userId, $collectionId)); // ownership + not locked
 		$existingFields = $this->fields->findForCollection($collectionId);
 		$this->journal->fieldsBefore($collectionId, array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $existingFields));
@@ -2728,7 +3117,7 @@ class RegiBaseService {
 			$e = new RecordEntity();
 			$e->setCollectionId($collectionId);
 			$e->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
-			$e->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
+			$e->setReading($this->readingOf($fieldsJson, $data));
 			if ($next !== null) { $e->setSort($next[0]); $next[0] += $next[1]; } else { $e->setSort(++$sort); }
 			$e->setCreatedAt($ts);
 			$e->setUpdatedAt($ts);
@@ -2740,18 +3129,35 @@ class RegiBaseService {
 
 	// ---- transfer (move/copy between collections) ----
 	/** Map a source record's data onto the target collection's field keys. */
-	private function mapData(array $sourceData, array $cleanMapping, ?string $appendTo, array $sourceFields): array {
+	private function mapData(array $sourceData, array $cleanMapping, ?string $appendTo, array $sourceFields, array $targetFields = []): array {
 		$td = [];
 		$used = [];
+		// A secret value goes into a secret field, whole and alone, or nowhere: joined to other
+		// text its ciphertext could never be opened again, and in an open field it was shown.
+		$secret = self::secretKeys($sourceFields);
+		$into = self::secretKeys($targetFields);
+		$is = static fn (string $k, $v): bool => isset($secret[$k]) || (is_string($v) && str_starts_with($v, 'rbenc1:'));
+		$sealed = [];
 		foreach ($cleanMapping as $sk => $tk) {
 			$v = $sourceData[$sk] ?? null;
 			if ($v === null || $v === '') {
 				continue;
 			}
+			if ($is((string)$sk, $v)) {
+				if (isset($into[$tk]) && !isset($td[$tk])) {
+					$td[$tk] = $v;
+					$sealed[$tk] = true;
+					$used[$sk] = true;
+				}
+				continue;
+			}
+			if (isset($sealed[$tk])) {
+				continue;   // beside a secret value: kept with the fields that were not taken over
+			}
 			$td[$tk] = isset($td[$tk]) ? ($td[$tk] . "\n" . $v) : $v; // collision -> concatenate
 			$used[$sk] = true;
 		}
-		if ($appendTo) {
+		if ($appendTo && !isset($into[$appendTo])) {
 			$lines = [];
 			foreach ($sourceFields as $f) {
 				$k = $f['key'];
@@ -2760,6 +3166,9 @@ class RegiBaseService {
 				}
 				$v = $sourceData[$k] ?? null;
 				if ($v === null || $v === '') {
+					continue;
+				}
+				if ($is((string)$k, $v)) {
 					continue;
 				}
 				$lines[] = $f['label'] . ': ' . $v;
@@ -2772,11 +3181,38 @@ class RegiBaseService {
 		return $td;
 	}
 
+	/** @return array<string,true> */
+	private static function secretKeys(array $fieldsJson): array {
+		$out = [];
+		foreach ($fieldsJson as $f) {
+			if (!empty($f['secret'])) {
+				$out[(string)$f['key']] = true;
+			}
+		}
+		return $out;
+	}
+
+	/** How many secret values of a record are not among what goes to the target. */
+	private static function secretsLeft(array $sourceData, array $sourceFields, array $mapped): int {
+		$n = 0;
+		$secret = self::secretKeys($sourceFields);
+		foreach ($sourceData as $k => $v) {
+			if (is_scalar($v) && (string)$v !== '' && (isset($secret[(string)$k]) || str_starts_with((string)$v, 'rbenc1:')) && !in_array($v, $mapped, true)) {
+				$n++;
+			}
+		}
+		return $n;
+	}
+
 	/**
 	 * Move or copy records to another collection, remapping fields.
 	 * @return array{count: int}
 	 */
 	public function transferRecords(string $userId, array $opts): array {
+		return $this->change($userId, fn () => $this->transferRecordsNow($userId, $opts));
+	}
+
+	private function transferRecordsNow(string $userId, array $opts): array {
 		$sourceId = (int)($opts['sourceCollectionId'] ?? 0);
 		$targetId = (int)($opts['targetCollectionId'] ?? 0);
 		$mode = ($opts['mode'] ?? 'copy') === 'move' ? 'move' : 'copy';
@@ -2811,6 +3247,9 @@ class RegiBaseService {
 		$appendTo = (!empty($opts['appendUnmappedTo']) && isset($targetKeys[$opts['appendUnmappedTo']]))
 			? (string)$opts['appendUnmappedTo'] : null;
 
+		$otherKey = $this->keys->collectionKeyId($srcEntity) !== $this->keys->collectionKeyId($tgtEntity)
+			&& ($srcEntity->getKeyWrap() ?? '') !== ($tgtEntity->getKeyWrap() ?? '');
+		$left = 0;
 		$mapped = [];
 		$moveIds = [];
 		foreach ($recordIds as $rid) {
@@ -2826,7 +3265,7 @@ class RegiBaseService {
 			// A collection shared with its secrets has a key of its own. An encrypted
 			// value copied across to a collection under another key could never be
 			// opened there, so it is refused rather than copied (review K3).
-			if (($srcEntity->getKeyWrap() ?? '') !== ($tgtEntity->getKeyWrap() ?? '')) {
+			if ($otherKey) {
 				foreach ($sourceData as $v) {
 					if (is_string($v) && str_starts_with($v, 'rbenc1:')) {
 						throw new \RuntimeException('Encrypted secret fields cannot be moved or copied between collections with different keys. Open the secret fields as plain text first, or copy them by hand.');
@@ -2834,8 +3273,14 @@ class RegiBaseService {
 				}
 			}
 			// onto an attachment field only a file the owner can open (review P8)
-			$mapped[] = $this->dropForeignAttachments($userId, $target['fields'], $this->mapData($sourceData, $cleanMapping, $appendTo, $source['fields']));
+			$td = $this->mapData($sourceData, $cleanMapping, $appendTo, $source['fields'], $target['fields']);
+			$left += self::secretsLeft($sourceData, $source['fields'], $td);
+			$mapped[] = $this->dropForeignAttachments($userId, $target['fields'], $td);
 			$moveIds[] = (int)$r->getId();
+		}
+		// A move takes the original away: secret values with nowhere to go are asked about first.
+		if ($mode === 'move' && $left > 0 && !filter_var($opts['dropSecrets'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+			throw SecretsLeftException::count($left);
 		}
 
 		// The files of the attachments go along: left in the source's folder, they went with
@@ -2862,6 +3307,7 @@ class RegiBaseService {
 					if ($new !== null) {
 						$mapped[$i][$k] = $new;
 						$copiedFiles[] = $new;
+						$this->keys->onFailure(fn () => $this->images->trashIfOwned($userId, (string)$new, $to));
 					}
 				}
 			}
@@ -2869,7 +3315,7 @@ class RegiBaseService {
 
 		$createdIds = $this->bulkInsertRecordsIds($targetId, $mapped, $this->recordPlacement($userId), (string)$tgtEntity->getRecordSort());
 		foreach (array_keys($movedFiles) as $id) {
-			$this->images->moveInto($userId, (string)$id, $to);
+			$this->keys->later(fn () => $this->images->moveInto($userId, (string)$id, $to));
 		}
 		$movedBack = [];
 		if ($mode === 'move') {
@@ -2905,20 +3351,35 @@ class RegiBaseService {
 				$this->l->t('Move %s records to “%s” (deleted here)', [count($createdIds), (string)$tgtEntity->getName()]),
 				['kind' => 'none', 'view' => ['m' => 'move', 'n' => count($createdIds), 'to' => HistoryView::cut((string)$tgtEntity->getName())]], $grp);
 		}
-		return ['count' => count($createdIds), 'ids' => $createdIds, 'placement' => $this->recordPlacement($userId)];
+		return ['count' => count($createdIds), 'ids' => $createdIds, 'placement' => $this->recordPlacement($userId), 'secrets_left' => $left];
 	}
 
 	// ---- CSV import ----
 	/** @return array{collectionId: int, imported: int} */
 	public function importCommit(string $userId, string $csv, array $collectionMeta, array $columns, ?IL10N $l = null): array {
+		return $this->change($userId, fn () => $this->importCommitNow($userId, $csv, $collectionMeta, $columns, $l));
+	}
+
+	private function importCommitNow(string $userId, string $csv, array $collectionMeta, array $columns, ?IL10N $l = null): array {
 		$l = $l ?? $this->l;
 		$built = DataImport::buildRecords($csv, $columns);
+		// Values encrypted with a key that is not the one in use would never open again.
+		$key = DataImport::keyOf($csv);
+		if (isset($key['key_id']) && $this->keys->masterId($userId) !== (isset($key['key_wrap']) ? ($key['master_id'] ?? '') : $key['key_id'])) {
+			throw new \RuntimeException('This file holds values encrypted with another key, so it cannot be imported.');
+		}
 		$c = $this->createCollection($userId, [
 			'name' => $collectionMeta['name'] ?? $l->t('Imported data'),
 			'icon' => $collectionMeta['icon'] ?? '📥',
 			'color' => $collectionMeta['color'] ?? '#0ea5e9',
 			'fields' => $built['fields'],
 		], $l);
+		if (isset($key['key_id'], $key['key_wrap'])) {   // they are under the collection's own key: it comes along
+			$e = $this->collections->findForUser((int)$c['id'], $userId);
+			$e->setKeyWrap($key['key_wrap']);
+			$this->collections->update($e);
+			$this->keys->named($userId, (int)$c['id'], $key['key_id']);
+		}
 		$imported = $this->bulkInsertRecords((int)$c['id'], $built['records']);
 		return ['collectionId' => (int)$c['id'], 'imported' => $imported];
 	}
@@ -2979,6 +3440,12 @@ class RegiBaseService {
 				'fields' => $fields,
 				'records' => array_map(fn ($r) => $r['data'], $rows),
 			];
+			$sealed = array_filter($obj['records'], fn ($d) => array_filter($d, fn ($v) => is_string($v) && str_starts_with($v, 'rbenc1:')) !== []);
+			if ($sealed !== []) {
+				// which key opens them, so that an import can tell; a key itself is only here wrapped
+				$obj['encryption'] = ['key_id' => $this->keys->collectionKeyId($c)]
+					+ ($isOwner && ($c->getKeyWrap() ?? '') !== '' ? ['key_wrap' => $c->getKeyWrap(), 'master_id' => $this->keys->masterId($userId)] : []);
+			}
 			return [
 				'filename' => $base . '.json',
 				'mime' => 'application/json; charset=UTF-8',
@@ -3107,6 +3574,10 @@ class RegiBaseService {
 	}
 
 	public function importAll(string $userId, array $struct, array $fileIdMap, string $mode = 'overwrite'): array {
+		return $this->change($userId, fn () => $this->importAllNow($userId, $struct, $fileIdMap, $mode));
+	}
+
+	private function importAllNow(string $userId, array $struct, array $fileIdMap, string $mode = 'overwrite'): array {
 		if (!in_array($mode, ['overwrite', 'merge', 'add'], true)) {
 			$mode = 'overwrite';
 		}
@@ -3160,6 +3631,10 @@ class RegiBaseService {
 			// the snapshots and versions of what was there before would name
 			// collections and records that are gone: they go too (owner, 2026-09-29).
 			$this->journal->dropForCollections($oldIds);
+			foreach ($oldIds as $old) {
+				// of everybody who changed them: the values in it are under a key that may go now
+				$this->history->clearCollection((int)$old);
+			}
 			$this->restoreTemplates($userId, is_array($struct['templates'] ?? null) ? $struct['templates'] : [], true);
 		} elseif (is_array($struct['templates'] ?? null)) {
 			$this->restoreTemplates($userId, $struct['templates'], false);
@@ -3261,6 +3736,9 @@ class RegiBaseService {
 				$ce->setSort((int)$col['sort']);
 			}
 			$this->collections->update($ce);
+			if (!empty($col['key_wrap'])) {
+				$this->keys->named($userId, $cid);
+			}
 			$recs = [];
 			foreach (($col['records'] ?? []) as $rec) {
 				$recs[] = ['data' => $this->remapAttachments($userId, is_array($rec['data'] ?? null) ? $rec['data'] : [], $attachKeys, $fileIdMap)]
@@ -3368,7 +3846,7 @@ class RegiBaseService {
 			$e = new RecordEntity();
 			$e->setCollectionId($collectionId);
 			$e->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
-			$e->setReading($this->computeReading($this->titleFor($fieldsJson, $data)));
+			$e->setReading($this->readingOf($fieldsJson, $data));
 			$e->setSort(isset($rec['sort']) ? (int)$rec['sort'] : ++$sort);
 			$e->setCreatedAt(is_string($rec['created_at'] ?? null) && $rec['created_at'] !== '' ? $rec['created_at'] : $ts);
 			$e->setUpdatedAt($ts);
@@ -3410,6 +3888,11 @@ class RegiBaseService {
 			$s->setEncKey(null);
 			$s->setEncSalt(null);
 			$s->setAuthSalt(null);
+		}
+		if (($this->collections->findById($cid)->getKeyWrap() ?? '') === '') {
+			// a copy of a key the collection does not have (any more) would encrypt what nobody else can open
+			$s->setEncKey(null);
+			$s->setEncSalt(null);
 		}
 		$s->setExpiresAt($expires);
 		$s->setCreatedAt(is_string($sh['created_at'] ?? null) && $sh['created_at'] !== '' ? $sh['created_at'] : $this->now());
@@ -3453,6 +3936,10 @@ class RegiBaseService {
 
 	/** Insert many records (from data arrays) into a collection the user owns. */
 	public function bulkAddRecords(string $userId, int $collectionId, array $dataArray): int {
+		return $this->change($userId, fn () => $this->bulkAddRecordsNow($userId, $collectionId, $dataArray));
+	}
+
+	private function bulkAddRecordsNow(string $userId, int $collectionId, array $dataArray): int {
 		$this->assertEditable($this->findOwned($userId, $collectionId)); // owner + not locked
 		$ids = $this->bulkInsertRecordsIds($collectionId, $dataArray);
 		if ($ids) {
@@ -3485,6 +3972,11 @@ class RegiBaseService {
 	 */
 	public function addShare(string $ownerUid, int $collectionId, string $recipientUid, string $perm,
 		?string $auth, ?string $authSalt, ?string $encKey, ?string $encSalt, ?string $expiresAt, string $recipientType = 'user'): array {
+		return $this->change($ownerUid, fn () => $this->addShareNow($ownerUid, $collectionId, $recipientUid, $perm, $auth, $authSalt, $encKey, $encSalt, $expiresAt, $recipientType));
+	}
+
+	private function addShareNow(string $ownerUid, int $collectionId, string $recipientUid, string $perm,
+		?string $auth, ?string $authSalt, ?string $encKey, ?string $encSalt, ?string $expiresAt, string $recipientType = 'user'): array {
 		$this->findOwned($ownerUid, $collectionId); // owner only
 		$recipientType = ($recipientType === 'group') ? 'group' : 'user';
 		if ($recipientType === 'user') {
@@ -3500,6 +3992,9 @@ class RegiBaseService {
 			}
 		}
 		$this->checkSharePolicy($ownerUid, $recipientType, $recipientUid);
+		if ($encKey !== null && $encKey !== '') {
+			$this->keys->checkKey($this->collections->findById($collectionId));
+		}
 		if (!isset(self::PERM_RANK[$perm])) {
 			$perm = self::PERM_VIEW;
 		}
@@ -3550,10 +4045,17 @@ class RegiBaseService {
 
 	/** Change a share's permission / password / wrapped key (owner only). */
 	public function updateShare(string $ownerUid, int $collectionId, string $recipientUid, array $patch, string $recipientType = 'user'): array {
+		return $this->change($ownerUid, fn () => $this->updateShareNow($ownerUid, $collectionId, $recipientUid, $patch, $recipientType));
+	}
+
+	private function updateShareNow(string $ownerUid, int $collectionId, string $recipientUid, array $patch, string $recipientType = 'user'): array {
 		$this->findOwned($ownerUid, $collectionId); // owner only
 		$s = $this->shares->findOne($collectionId, $recipientUid, $recipientType);
 		if ($s === null) {
 			throw new DoesNotExistException('no such share');
+		}
+		if (!empty($patch['enc_key'])) {
+			$this->keys->checkKey($this->collections->findById($collectionId));
 		}
 		if (isset($patch['perm']) && isset(self::PERM_RANK[(string)$patch['perm']])) {
 			$s->setPerm((string)$patch['perm']);
@@ -3609,6 +4111,7 @@ class RegiBaseService {
 			'enc_key' => $s->getEncKey(),
 			'enc_salt' => $s->getEncSalt(),
 			'perm' => $s->getPerm(),
+			'key_id' => $this->keys->collectionKeyId($this->collections->findById($collectionId)),
 		];
 	}
 

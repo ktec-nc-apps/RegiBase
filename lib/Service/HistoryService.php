@@ -69,9 +69,87 @@ class HistoryService {
 		return array_map(fn (HistoryEntity $h) => $h->jsonSerialize(), $this->mapper->listForUser($userId, 100000, $collectionId));
 	}
 
-	/** The same rows as listForUser(), as entities (their undo data with them). @return HistoryEntity[] */
+	/** The rows without their undo data, newest first; $before: only those older than this one. @return HistoryEntity[] */
+	public function listLight(string $userId, ?int $collectionId = null, ?int $limit = null, ?int $before = null): array {
+		return $this->mapper->listLight($userId, $collectionId, $limit, $before);
+	}
+
+	/** @return HistoryEntity[] these entries of the user's, undo data and all */
+	public function byIds(string $userId, array $ids): array {
+		return $ids === [] ? [] : $this->mapper->byIds($userId, $ids);
+	}
+
+	/** Whole entries, newest first (all of them at once: see listLight()). @return HistoryEntity[] */
 	public function listEntitiesForUser(string $userId, ?int $collectionId = null): array {
 		return $this->mapper->listForUser($userId, 100000, $collectionId);
+	}
+
+	/** Deletions of collections not undone yet, newest first, one at a time. @return iterable<HistoryEntity> */
+	public function pendingDeletions(string $userId): iterable {
+		foreach ($this->mapper->idsOf($userId, 'collection.delete', true) as $id) {
+			yield from $this->mapper->byIds($userId, [$id]);
+		}
+	}
+
+	/** The collection of the next change to undo, without reading the change. */
+	public function nextCollection(string $userId, array $without = []): ?int {
+		$h = $this->mapper->latestActive($userId, null, $without);
+		return $h !== null && $h->getCollectionId() !== null ? (int)$h->getCollectionId() : null;
+	}
+
+	/**
+	 * Changes of a record (null: anything in the collection) made after $entryId by somebody
+	 * else and not undone since, oldest first.
+	 * @return list<array{data: ?array, keys: ?list<string>}> data: what the record was before that
+	 *         change; null with keys when only a mark of it is left
+	 */
+	public function changedByOthers(int $collectionId, int $entryId, string $userId, ?int $recordId): array {
+		$out = [];
+		foreach ($this->mapper->laterByOthers($collectionId, $entryId, $userId) as $h) {
+			$p = $this->decode($h);
+			$kind = $p['kind'] ?? '';
+			if ($recordId === null) {
+				$out[] = ['data' => null, 'keys' => null];
+				break;
+			}
+			if ((int)($p['id'] ?? 0) === $recordId && ($kind === 'set_data' || $kind === 'mark')) {
+				$out[] = ['data' => $kind === 'set_data' && is_array($p['data'] ?? null) ? $p['data'] : null,
+					'keys' => is_array($p['keys'] ?? null) ? $p['keys'] : null];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Before the user's history is cleared: of their changes in other people's collections a
+	 * mark stays (which record, which fields; no value), under nobody's name. Undo by the
+	 * others needs it, or it would write over those changes without a word.
+	 */
+	public function leaveMarks(string $userId, ?int $collectionId, array $ownIds): void {
+		if ($collectionId !== null && in_array($collectionId, $ownIds, true)) {
+			return;
+		}
+		$own = array_flip($ownIds);
+		foreach ($this->mapper->idsOf($userId, null, true, $collectionId) as $id) {
+			foreach ($this->mapper->byIds($userId, [$id]) as $h) {
+				$p = $this->decode($h);
+				if ($h->getCollectionId() === null || isset($own[(int)$h->getCollectionId()])
+					|| !in_array($p['kind'] ?? '', ['set_data', 'del_record', 'del_many'], true)) {
+					continue;
+				}
+				$h->setUserId('');
+				$h->setSummary('');
+				$h->setGrp(null);
+				$h->setUndoData(self::pack(['kind' => 'mark', 'id' => (int)($p['id'] ?? 0)]
+					+ (is_array($p['after'] ?? null) ? ['keys' => array_map('strval', array_keys($p['after']))] : [])));
+				$this->mapper->update($h);
+			}
+		}
+	}
+
+	/** A collection is gone for good: its changes keep no values any more. */
+	public function emptyCollection(int $collectionId): void {
+		$this->mapper->emptyForCollection($collectionId, self::pack(['kind' => 'none']));
 	}
 
 	public function clearCollection(int $collectionId): void {
@@ -79,6 +157,15 @@ class HistoryService {
 	}
 
 	public function clearForUser(string $userId, ?int $collectionId = null): void {
+		// A collection the user deleted can come back only by the entry that goes now: what
+		// others changed in it goes too, or its values would stay under a key nobody knows of.
+		foreach ($this->mapper->idsOf($userId, 'collection.delete', false, $collectionId) as $id) {
+			$h = $this->mapper->one($id);
+			$old = $h !== null && !$h->getUndone() ? (int)($this->decode($h)['dump']['settings']['id'] ?? 0) : 0;
+			if ($old > 0) {
+				$this->mapper->deleteForCollection($old);
+			}
+		}
 		$this->mapper->deleteAllForUser($userId, $collectionId);
 	}
 
@@ -92,8 +179,8 @@ class HistoryService {
 	 * apply the inverses in reverse chronological order).
 	 * @return HistoryEntity[]
 	 */
-	public function nextUndoBatch(string $userId, ?int $collectionId = null): array {
-		$latest = $this->mapper->latestActive($userId, $collectionId);
+	public function nextUndoBatch(string $userId, ?int $collectionId = null, array $without = [], ?int $before = null): array {
+		$latest = $this->mapper->latestActive($userId, $collectionId, $without, $before);
 		if ($latest === null) {
 			return [];
 		}
@@ -106,7 +193,8 @@ class HistoryService {
 
 	/**
 	 * A deleted collection brought back by undo has a new id, and so have its records:
-	 * point the changes still waiting to be undone at the new ids.
+	 * point the changes still waiting to be undone at the new ids, and everybody's changes in
+	 * the collection with them (left at the old id, nobody could tell whose key they are under).
 	 * @param array<int,int> $recMap old record id => new record id
 	 */
 	public function remapPending(string $userId, int $oldCid, int $newCid, array $recMap): void {
@@ -124,8 +212,9 @@ class HistoryService {
 			}
 			return $v;
 		};
-		foreach ($this->mapper->listForUser($userId, 100000, null) as $e) {
-			if ($e->getUndone()) {
+		foreach (array_unique(array_merge($this->mapper->idsOf($userId, null, true), $this->mapper->idsIn($oldCid))) as $id) {
+			$e = $this->mapper->one($id);
+			if ($e === null) {
 				continue;
 			}
 			$p = $walk($this->decode($e));
@@ -138,6 +227,7 @@ class HistoryService {
 					break;
 				case 'del_record':
 				case 'set_data':
+				case 'mark':
 					if (isset($p['id'])) {
 						$p['id'] = $rid($p['id']);
 					}
@@ -162,12 +252,7 @@ class HistoryService {
 
 	/** The entry as it is stored now (after remapPending() changed it). */
 	public function reload(string $userId, HistoryEntity $e): HistoryEntity {
-		foreach ($this->mapper->listForUser($userId, 100000, null) as $h) {
-			if ((int)$h->getId() === (int)$e->getId()) {
-				return $h;
-			}
-		}
-		return $e;
+		return $this->mapper->byIds($userId, [(int)$e->getId()])[0] ?? $e;
 	}
 
 	public function markUndone(HistoryEntity $e): void {

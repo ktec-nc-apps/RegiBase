@@ -1259,7 +1259,13 @@ OC.L10N.register(
         "Details": "รายละเอียด",
         "Not secret: what it is for, how to renew it": "ไม่ใช่ความลับ: ใช้ทำอะไร ต่ออายุอย่างไร",
         "Before you create it:": "ก่อนสร้าง:",
-        "How to use RegiBase with AI": "การใช้ RegiBase กับ AI"
+        "How to use RegiBase with AI": "การใช้ RegiBase กับ AI",
+        "Kept because somebody else changed them later: {n}": "คงไว้ตามเดิมเพราะมีผู้อื่นแก้ไขในภายหลัง: {n}",
+        "Left in the other collection because they were changed after the move: {n}": "คงไว้ในอีกคอลเลกชันเพราะถูกแก้ไขหลังการย้าย: {n}",
+        "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "ค่าลับที่ไม่มีช่องลับรองรับที่ปลายทาง: {n} จะย้ายต่อและสูญเสียค่าเหล่านี้หรือไม่?",
+        "Secret values not copied, because they have no secret field to go to: {n}": "ค่าลับที่ไม่ได้คัดลอกเพราะไม่มีช่องลับที่ปลายทาง: {n}",
+        "This file holds values encrypted with another key, so it cannot be imported.": "ไฟล์นี้มีค่าที่เข้ารหัสด้วยคีย์อื่น จึงนำเข้าไม่ได้",
+        "Secret values without a secret field to go to would be lost.": "ค่าลับที่ไม่มีช่องลับรองรับที่ปลายทางจะสูญหาย"
     },
     "nplurals=1; plural=0;"
 );
