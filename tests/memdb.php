@@ -110,6 +110,7 @@ class MemRecords extends RecordMapper {
 	public function find(int $id): RecordEntity { return $this->t->get($id); }
 	public function findForCollection(int $collectionId): array { return $this->t->where(fn ($r) => (int)$r->getCollectionId() === $collectionId); }
 	public function maxSort(int $collectionId): int { return count($this->findForCollection($collectionId)); }
+	public function minSort(int $collectionId): int { return $this->findForCollection($collectionId) ? min(array_map(fn ($r) => (int)$r->getSort(), $this->findForCollection($collectionId))) : 0; }
 	public function countForCollection(int $collectionId): int { return count($this->findForCollection($collectionId)); }
 	public function updateIfUnchanged(RecordEntity $r, string $base): int { $this->t->update($r); return 1; }
 	public function deleteForCollection(int $collectionId): void {
@@ -215,6 +216,21 @@ class MemFiles extends OCA\RegiBase\Service\ImageService {
 	public array $held = [];     // "uid|folder" => [fileId, ...]
 	public array $trashed = [];  // ["uid|fileId"]
 	public array $readable = []; // "uid|fileId" => true
+	/** "uid|fileId" => folder the file is in (a held file is in "<folder>/.snapshot"). */
+	public array $where = [];
+	private int $nextFile = 9000;
+	public function isInFolder(string $userId, string $id, string $folder): bool { return ($this->where[$userId . '|' . $id] ?? null) === $folder; }
+	public function moveInto(string $userId, string $id, string $folder): bool {
+		if (!isset($this->where[$userId . '|' . $id])) { return false; }
+		$this->where[$userId . '|' . $id] = $folder;
+		return true;
+	}
+	public function copyInto(string $userId, string $id, string $folder): ?string {
+		if (!isset($this->where[$userId . '|' . $id])) { return null; }
+		$new = (string)$this->nextFile++;
+		$this->where[$userId . '|' . $new] = $folder;
+		return $new;
+	}
 	public function getBaseFolder(string $userId): string { return 'RegiBase'; }
 	public function ensureFolderExists(string $userId, string $folderPath): void {}
 	public function folderExists(string $userId, string $folderPath): bool { return false; }
@@ -235,6 +251,8 @@ final class World {
 	public MemTable $hist;
 	public array $session = [];
 	public array $groups = [];   // uid => [gid, ...]
+	public array $conf = [];     // uid => [key => value]
+	public object $config;
 	public MemFiles $files;
 	public OCA\RegiBase\Service\HistoryService $history;
 	public OCA\RegiBase\Service\RegiBaseService $svc;
@@ -252,11 +270,16 @@ final class World {
 		};
 		$this->files = (new ReflectionClass(MemFiles::class))->newInstanceWithoutConstructor();
 		$hm = $mk(MemHistory::class, $this->hist);
+		$self = $this;
+		$this->config = stub(OCP\IConfig::class, [
+			'getUserValue' => static fn ($u, $app, $k, $d = '') => $self->conf[$u][$k] ?? $d,
+			'setUserValue' => static function ($u, $app, $k, $v) use ($self) { $self->conf[$u][$k] = (string)$v; },
+			'getSystemValueString' => static fn ($k, $d = '') => $d,
+		]);
 		$this->history = build(OCA\RegiBase\Service\HistoryService::class, [
 			'mapper' => $hm,
-			'config' => stub(OCP\IConfig::class),
+			'config' => $this->config,
 		]);
-		$self = $this;
 		$session = stub(OCP\ISession::class, [
 			'get' => static function ($k) use ($self) { return $self->session[$k] ?? null; },
 			'set' => static function ($k, $v) use ($self) { $self->session[$k] = $v; },
@@ -284,6 +307,7 @@ final class World {
 			'groupManager' => $groups,
 			'shareManager' => $shareManager,
 			'journal' => (new ReflectionClass(QuietJournal::class))->newInstanceWithoutConstructor(),
+			'config' => $this->config,
 		]);
 	}
 

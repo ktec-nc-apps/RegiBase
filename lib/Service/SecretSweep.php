@@ -88,8 +88,8 @@ class SecretSweep {
 		$hist = [];
 		$wraps = [];
 		foreach ($this->historyRows($uid, array_keys($map)) as $row) {
-			$p = json_decode((string)$row['undo_data'], true);
-			if (!is_array($p)) {
+			$p = HistoryService::unpack((string)$row['undo_data']);
+			if (!$p) {
 				continue;
 			}
 			foreach ($this->spots($row, $p, $uid, $map) as $i => [$path, $coll, $keys]) {
@@ -109,7 +109,7 @@ class SecretSweep {
 
 	/**
 	 * Check the page's answer and build the rows to write, without writing anything yet.
-	 * @return list<array{0: string, 1: string, 2: int, 3: string}> [table, column, id, new json value]
+	 * @return list<array{0: string, 1: string, 2: int, 3: string}> [table, column, id, new stored value]
 	 */
 	public function plan(string $uid, array $vers, array $hist, array $histWraps): array {
 		$map = $this->ownedKeys($uid);
@@ -161,7 +161,7 @@ class SecretSweep {
 			$rid = (int)substr((string)$ref, 1);
 			// only a deleted collection's own key, kept in its recreate_collection entry, and only
 			// a string or nothing (review, second look)
-			$kind = isset($rows[$rid]) ? (json_decode((string)$rows[$rid]['undo_data'], true)['kind'] ?? '') : '';
+			$kind = isset($rows[$rid]) ? (HistoryService::unpack((string)$rows[$rid]['undo_data'])['kind'] ?? '') : '';
 			if (!isset($rows[$rid]) || $rows[$rid]['user_id'] !== $uid || $kind !== 'recreate_collection'
 				|| !($wrap === null || is_string($wrap))) {
 				throw new \InvalidArgumentException('Bad history key: ' . $ref);
@@ -169,7 +169,7 @@ class SecretSweep {
 			$work[$rid] ??= [];
 		}
 		foreach ($work as $rid => $spots) {
-			$p = json_decode((string)$rows[$rid]['undo_data'], true);
+			$p = HistoryService::unpack((string)$rows[$rid]['undo_data']);
 			$all = $this->spots($rows[$rid], $p, $uid, $map);
 			foreach ($spots as $i => $data) {
 				if (!isset($all[$i])) {
@@ -183,7 +183,7 @@ class SecretSweep {
 				$w = $histWraps['h' . $rid];
 				$p['dump']['settings']['key_wrap'] = ($w === null || $w === '') ? null : (string)$w;
 			}
-			$out[] = ['regibase_history', 'undo_data', $rid, json_encode($p, JSON_UNESCAPED_UNICODE)];
+			$out[] = ['regibase_history', 'undo_data', $rid, HistoryService::pack($p)];
 		}
 		return $out;
 	}

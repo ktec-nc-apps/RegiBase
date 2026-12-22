@@ -11886,7 +11886,11 @@ return function render(_ctx, _cache) {
         // One undo group so the whole schema save (record migrations + field change)
         // reverts as a single Undo step.
         const grp = 'schema-' + this.current.id + '-' + (this.uidCounter++);
-        try { for (const cr of changed) await api('records/' + cr.id, { method: 'PUT', body: JSON.stringify({ data: cr.data, _undoGroup: grp }) }); }
+        // Fields being removed or changing type: their values are taken out below, so the
+        // server must not hold them as required meanwhile.
+        const typeNow = new Map(newFields.map((f) => [f.key, f.type]));
+        const released = (this.current.fields || []).filter((f) => f.required && typeNow.get(f.key) !== f.type).map((f) => f.key);
+        try { for (const cr of changed) await api('records/' + cr.id, { method: 'PUT', body: JSON.stringify({ data: cr.data, _undoGroup: grp, _released: released }) }); }
         catch (e) { alert(T('Failed') + ': ' + (e.message || e)); return false; }
         const c = await api('collections/' + this.current.id + '/fields', { method: 'PUT', body: JSON.stringify({ fields: newFields, _undoGroup: grp }) });
         this.current = c; this.modal = null; this.schemaPlan = null; this.schemaAck = false;

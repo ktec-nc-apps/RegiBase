@@ -391,6 +391,64 @@ class RegiBaseService {
 		}
 	}
 
+	/** The files in the attachment fields of a collection's records, those of $except left out. @return array<string,true> */
+	private function attachmentIdsIn(int $collectionId, array $except = []): array {
+		$keys = array_map(fn ($f) => $f['key'], $this->attachmentFields($collectionId));
+		$used = [];
+		foreach ($this->records->findForCollection($collectionId) as $r) {
+			if (in_array((int)$r->getId(), $except, true)) {
+				continue;
+			}
+			$data = json_decode($r->getData() ?: '{}', true) ?: [];
+			foreach ($keys as $k) {
+				if (isset($data[$k]) && is_scalar($data[$k])) {
+					$used[(string)$data[$k]] = true;
+				}
+			}
+		}
+		return $used;
+	}
+
+	/** A moved record is put back: the files that went with it to $movedInto come back too. */
+	private function bringAttachmentsBack(int $collectionId, array $data, string $movedInto): void {
+		if ($movedInto === '') {
+			return;
+		}
+		try {
+			$c = $this->collections->findById($collectionId);
+		} catch (DoesNotExistException $e) {
+			return;
+		}
+		$folder = (string)$c->getFilesFolder();
+		if ($folder === '' || $folder === $movedInto) {
+			return;
+		}
+		foreach ($this->attachmentFields($collectionId) as $f) {
+			$id = (string)($data[$f['key']] ?? '');
+			if (preg_match('/^\d+$/', $id) && $this->images->isInFolder((string)$c->getUserId(), $id, $movedInto)) {
+				$this->images->moveInto((string)$c->getUserId(), $id, $folder);
+			}
+		}
+	}
+
+	/** The copies a transfer made are set aside when it is undone, unless a record there has taken one since. */
+	private function holdCopies(string $userId, array $ids, string $folder): void {
+		if ($ids === [] || $folder === '') {
+			return;
+		}
+		$used = [];
+		foreach ($this->collections->findAllForUser($userId) as $c) {
+			if ((string)$c->getFilesFolder() === $folder) {
+				$used += $this->attachmentIdsIn((int)$c->getId());
+			}
+		}
+		foreach ($ids as $id) {
+			if (!isset($used[(string)$id])) {
+				$this->images->holdIfOwned($userId, (string)$id, $folder);
+			}
+		}
+	}
+
 	/**
 	 * The held attachments nothing can bring back any more -- no record names them and
 	 * no version keeps a record that does -- go to the trash. Called when a collection's
@@ -939,6 +997,12 @@ class RegiBaseService {
 		$c->setUpdatedAt($this->now());
 		$c = $this->collections->insert($c);
 		$newId = (int)$c->getId();
+		// The copy of a collection in a secret category goes into it too: filed nowhere, what
+		// it holds would be listed without the category's key.
+		$where = CategoryStore::of($this->config, $userId, $id);
+		if (CategoryStore::isSecret($where)) {
+			CategoryStore::file($this->config, $userId, $newId, $where['name'], $where['meta']);
+		}
 		$this->insertFields($newId, $srcFields);
 
 		if ($withRecords) {
@@ -1103,7 +1167,9 @@ class RegiBaseService {
 		// deletion can be reversed. Attachment files are trashed below; on undo the
 		// data references are restored (files may need restoring from the trash bin).
 		$dump = [
-			'settings' => $c->jsonSerialize() + ['secret_hash' => $c->getSecretHash()],
+			'settings' => $c->jsonSerialize() + ['secret_hash' => $c->getSecretHash(), 'sort' => (int)$c->getSort()],
+			'shares' => array_map(fn (ShareEntity $s) => self::shareDump($s), $this->shares->findForCollection($id)),
+			'categories' => $this->categoriesOf($userId, $id),
 			'fields' => array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($id)),
 			'records' => array_map(fn (RecordEntity $r) => ['id' => (int)$r->getId(), 'data' => json_decode($r->getData() ?: '{}', true) ?: [], 'sort' => (int)$r->getSort(), 'createdAt' => (string)$r->getCreatedAt()], $this->records->findForCollection($id)),
 		];
@@ -1136,6 +1202,41 @@ class RegiBaseService {
 			&& !$this->folderSharedByOthers($userId, $id, $folder)) {
 			$this->images->trashFolder($userId, $folder);
 		}
+	}
+
+	/** A share as it is stored (hashes and wrapped keys, never a password), for a backup or an undo. */
+	private static function shareDump(ShareEntity $sh): array {
+		return [
+			'recipient' => (string)$sh->getRecipientUid(), 'type' => (string)$sh->getRecipientType(), 'perm' => (string)$sh->getPerm(),
+			'pw_hash' => $sh->getPwHash(), 'auth_salt' => $sh->getAuthSalt(), 'enc_key' => $sh->getEncKey(), 'enc_salt' => $sh->getEncSalt(),
+			'expires_at' => $sh->getExpiresAt(), 'created_at' => (string)$sh->getCreatedAt(),
+		];
+	}
+
+	/**
+	 * Where the owner, and everyone the collection is shared with, filed it: each has their
+	 * own categories. @return array<string, array{name: string, meta: ?array}> uid => category
+	 */
+	private function categoriesOf(string $ownerUid, int $collectionId): array {
+		$uids = [$ownerUid => true];
+		foreach ($this->shares->findForCollection($collectionId) as $s) {
+			if ($s->getRecipientType() === 'group') {
+				$group = $this->groupManager->get((string)$s->getRecipientUid());
+				foreach ($group ? $group->getUsers() : [] as $u) {
+					$uids[$u->getUID()] = true;
+				}
+			} else {
+				$uids[(string)$s->getRecipientUid()] = true;
+			}
+		}
+		$out = [];
+		foreach (array_keys($uids) as $uid) {
+			$where = CategoryStore::of($this->config, (string)$uid, $collectionId);
+			if ($where !== null) {
+				$out[(string)$uid] = $where;
+			}
+		}
+		return $out;
 	}
 
 	// ---- undo / change history ----
@@ -1273,10 +1374,12 @@ class RegiBaseService {
 					$pre = json_decode((string)$it['data'], true) ?: [];
 					// moved away in that version: the copy in the other collection goes,
 					// or putting the collection back would leave the record in both
+					$movedInto = '';   // the folder of the collection it went to
 					if (!empty($pre['moved_to'])) {
 						try {
 							$copy = $this->records->find((int)$pre['moved_to']);
 							if ((int)$copy->getCollectionId() !== $collectionId) {
+								$movedInto = (string)$this->collections->findById((int)$copy->getCollectionId())->getFilesFolder();
 								$this->records->delete($copy);
 							}
 						} catch (DoesNotExistException $e) {
@@ -1301,6 +1404,7 @@ class RegiBaseService {
 						$this->journal->renumber($collectionId, $rid, (int)$e->getId());
 					}
 					$this->unholdAttachments($collectionId, json_decode((string)($pre['data'] ?? '{}'), true) ?: []);
+					$this->bringAttachmentsBack($collectionId, json_decode((string)($pre['data'] ?? '{}'), true) ?: [], $movedInto);
 					$put++;
 				}
 				if ($v['fields_before'] !== null && $v['fields_before'] !== '') {
@@ -1661,10 +1765,14 @@ class RegiBaseService {
 					} catch (DoesNotExistException $e) {
 					}
 				}
+				$to = (string)($p['toFolder'] ?? '');
 				$cid = null;
 				foreach (($p['restore'] ?? []) as $rec) {
-					$cid = $this->reinsertRecord(is_array($rec) ? $rec : []) ?? $cid;
+					$rec = is_array($rec) ? $rec : [];
+					$cid = $this->reinsertRecord($rec) ?? $cid;
+					$this->bringAttachmentsBack((int)($rec['collectionId'] ?? 0), is_array($rec['data'] ?? null) ? $rec['data'] : [], $to);
 				}
+				$this->holdCopies($userId, is_array($p['copiedFiles'] ?? null) ? $p['copiedFiles'] : [], $to);
 				return $cid;
 		}
 		return null;
@@ -1779,11 +1887,23 @@ class RegiBaseService {
 			$c->setSecretHash((string)$s['secret_hash']);
 		}
 		$c->setMapProvider((string)($s['map_provider'] ?? ''));
-		$c->setSort($this->collections->maxSort($userId) + 1);
-		$c->setCreatedAt($this->now());
+		// where it stood in the list and when it was made, as before (a deletion recorded
+		// before these were kept goes to the end of the list)
+		$c->setSort(isset($s['sort']) ? (int)$s['sort'] : $this->collections->maxSort($userId) + 1);
+		$c->setCreatedAt(is_string($s['created_at'] ?? null) && $s['created_at'] !== '' ? $s['created_at'] : $this->now());
 		$c->setUpdatedAt($this->now());
 		$c = $this->collections->insert($c);
 		$nid = (int)$c->getId();
+		// filed again before anything is put into it: a secret category hides it by its id
+		foreach ((is_array($dump['categories'] ?? null) ? $dump['categories'] : []) as $uid => $where) {
+			if (is_array($where)) {
+				CategoryStore::file($this->config, (string)$uid, $nid, (string)($where['name'] ?? ''), is_array($where['meta'] ?? null) ? $where['meta'] : null);
+			}
+		}
+		// shared again, by the same rules as a share restored from a backup
+		foreach ((is_array($dump['shares'] ?? null) ? $dump['shares'] : []) as $sh) {
+			$this->restoreShare($userId, $nid, is_array($sh) ? $sh : []);
+		}
 		$this->restoreFields($nid, is_array($dump['fields'] ?? null) ? $dump['fields'] : []);
 		$recs = is_array($dump['records'] ?? null) ? $dump['records'] : [];
 		$data = array_map(fn ($r) => is_array($r['data'] ?? null) ? $r['data'] : [], $recs);
@@ -2178,7 +2298,7 @@ class RegiBaseService {
 	}
 
 	/** @param bool $secretsLater the AI tools: they never write a secret value, the person types it on the page later */
-	public function createRecord(string $userId, int $collectionId, array $data, bool $secretsLater = false): array {
+	public function createRecord(string $userId, int $collectionId, array $data, bool $secretsLater = false, ?string $grp = null): array {
 		$this->requireEditable($userId, $collectionId, self::PERM_EDIT);
 		$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($collectionId));
 		$this->assertRequired($fieldsJson, $data, [], true, $secretsLater);
@@ -2194,11 +2314,11 @@ class RegiBaseService {
 		$e->setCreatedAt($this->now());
 		$e->setUpdatedAt($this->recordNow());
 		$e = $this->records->insert($e);
-		$this->rec($userId, 'record.create', $collectionId, $this->l->t('Added: %s', [$this->summaryTitle($fieldsJson, $data)]), self::withView(['kind' => 'del_record', 'id' => (int)$e->getId()], fn () => HistoryView::recordView($fieldsJson, $data)));
+		$this->rec($userId, 'record.create', $collectionId, $this->l->t('Added: %s', [$this->summaryTitle($fieldsJson, $data)]), self::withView(['kind' => 'del_record', 'id' => (int)$e->getId()], fn () => HistoryView::recordView($fieldsJson, $data)), $grp);
 		return $this->getRecord($userId, (int)$e->getId());
 	}
 
-	public function updateRecord(string $userId, int $id, array $data, ?string $grp = null, bool $noHistory = false, bool $manualVersion = false, ?string $base = null, bool $checkRules = true): array {
+	public function updateRecord(string $userId, int $id, array $data, ?string $grp = null, bool $noHistory = false, bool $manualVersion = false, ?string $base = null, bool $checkRules = true, array $released = []): array {
 		[$r, $c, , $share] = $this->recordWithPerm($userId, $id, self::PERM_EDIT);
 		$this->assertEditable($c);
 		// $base: when the writer opened the record. Somebody else's save since then is not
@@ -2217,7 +2337,13 @@ class RegiBaseService {
 		$data = $this->keepHiddenSecrets($userId, $c, $share, $fieldsJson, $data, $oldData);
 		// after the hidden secrets are put back: a share that cannot see them does not send them
 		if ($checkRules) {
-			$this->assertRequired($fieldsJson, $data, $oldData, false);
+			// $released: fields the owner is removing or changing the type of; their values are
+			// taken out record by record before the fields are saved, so "required" does not
+			// hold them. Only the owner, who can change the fields, can say so.
+			$required = (string)$c->getUserId() === $userId && $released !== []
+				? array_values(array_filter($fieldsJson, fn ($f) => !in_array((string)$f['key'], array_map('strval', $released), true)))
+				: $fieldsJson;
+			$this->assertRequired($required, $data, $oldData, false);
 		}
 		$oldReading = (string)$r->getReading();
 		$r->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
@@ -2712,7 +2838,39 @@ class RegiBaseService {
 			$moveIds[] = (int)$r->getId();
 		}
 
+		// The files of the attachments go along: left in the source's folder, they went with
+		// the source when it (or the record kept there) was deleted.
+		$from = (string)$srcEntity->getFilesFolder();
+		$to = (string)$tgtEntity->getFilesFolder();
+		$attachKeys = $this->attachmentKeys($target['fields']);
+		$movedFiles = [];   // file ids that go to the target's folder
+		$copiedFiles = [];  // ids of the copies made there
+		if ($from !== '' && $to !== '' && $from !== $to && $attachKeys !== []) {
+			$stay = $mode === 'move' ? $this->attachmentIdsIn($sourceId, $moveIds) : [];
+			foreach ($mapped as $i => $data) {
+				foreach ($attachKeys as $k) {
+					$id = (string)($data[$k] ?? '');
+					if (!preg_match('/^\d+$/', $id) || !$this->images->isInFolder($userId, $id, $from)) {
+						continue; // empty, or a file kept somewhere else and only referred to
+					}
+					if ($mode === 'move' && !isset($stay[$id])) {
+						$movedFiles[$id] = true;
+						continue;
+					}
+					// still used where it is: the target gets its own copy
+					$new = $this->images->copyInto($userId, $id, $to);
+					if ($new !== null) {
+						$mapped[$i][$k] = $new;
+						$copiedFiles[] = $new;
+					}
+				}
+			}
+		}
+
 		$createdIds = $this->bulkInsertRecordsIds($targetId, $mapped, $this->recordPlacement($userId), (string)$tgtEntity->getRecordSort());
+		foreach (array_keys($movedFiles) as $id) {
+			$this->images->moveInto($userId, (string)$id, $to);
+		}
 		$movedBack = [];
 		if ($mode === 'move') {
 			foreach ($moveIds as $mid) {
@@ -2739,7 +2897,8 @@ class RegiBaseService {
 		$grp = $mode === 'move' ? ('xfer-' . bin2hex(random_bytes(8))) : null;
 		$this->rec($userId, 'record.transfer', $targetId,
 			$mode === 'move' ? $this->l->t('Move %s records', [count($createdIds)]) : $this->l->t('Copy %s records', [count($createdIds)]),
-			self::withView(['kind' => 'undo_transfer', 'createdIds' => $createdIds, 'restore' => $movedBack], fn () => ['m' => $mode, 'n' => count($createdIds),
+			self::withView(['kind' => 'undo_transfer', 'createdIds' => $createdIds, 'restore' => $movedBack,
+				'fromFolder' => $from, 'toFolder' => $to, 'copiedFiles' => $copiedFiles], fn () => ['m' => $mode, 'n' => count($createdIds),
 				'from' => HistoryView::cut((string)$srcEntity->getName()), 'to' => HistoryView::cut((string)$tgtEntity->getName())]), $grp);
 		if ($mode === 'move' && $sourceId !== $targetId) {
 			$this->rec($userId, 'record.transfer', $sourceId,
@@ -2872,11 +3031,7 @@ class RegiBaseService {
 			}
 			$cj = $c->jsonSerialize();
 			// who it is shared with, as it is stored (hashes and wrapped keys, never a password)
-			$shares = array_map(fn (ShareEntity $sh) => [
-				'recipient' => (string)$sh->getRecipientUid(), 'type' => (string)$sh->getRecipientType(), 'perm' => (string)$sh->getPerm(),
-				'pw_hash' => $sh->getPwHash(), 'auth_salt' => $sh->getAuthSalt(), 'enc_key' => $sh->getEncKey(), 'enc_salt' => $sh->getEncSalt(),
-				'expires_at' => $sh->getExpiresAt(), 'created_at' => (string)$sh->getCreatedAt(),
-			], $this->shares->findForCollection($cid));
+			$shares = array_map(fn (ShareEntity $sh) => self::shareDump($sh), $this->shares->findForCollection($cid));
 			$collections[] = [
 				'name' => $cj['name'] ?? '',
 				'icon' => $cj['icon'] ?? '📁',
@@ -2898,6 +3053,7 @@ class RegiBaseService {
 				'map_provider' => (string)$c->getMapProvider(),
 				'sort' => (int)$c->getSort(),
 				'shares' => $shares,
+				'category' => CategoryStore::of($this->config, $userId, $cid)['name'] ?? '',
 				'fields' => $fieldsJson,
 				'records' => $records,
 			];
@@ -2907,7 +3063,8 @@ class RegiBaseService {
 			'color' => (string)$t->getColor(), 'description' => (string)$t->getDescription(), 'fields' => (string)$t->getFields(), 'sort' => (int)$t->getSort(),
 		], \OCP\Server::get(\OCA\RegiBase\Db\TemplateMapper::class)->findAllForUser($userId));
 		return [
-			'struct' => ['app' => 'RegiBase', 'backup_version' => 2, 'exported_at' => $this->now(), 'collections' => $collections, 'templates' => $templates],
+			'struct' => ['app' => 'RegiBase', 'backup_version' => 2, 'exported_at' => $this->now(), 'collections' => $collections, 'templates' => $templates,
+				'categories' => CategoryStore::all($this->config, $userId)],
 			'attachmentIds' => array_keys($attachmentIds),
 		];
 	}
@@ -2962,6 +3119,25 @@ class RegiBaseService {
 		$oldAttachments = [];
 		$oldIds = [];
 		$oldFolders = [];
+		// Where the collections there are now are filed, by name (a secret category first):
+		// a backup from before categories were kept in it says nothing about them.
+		$filedNow = [];
+		foreach ($this->collections->findAllForUser($userId) as $c) {
+			$where = CategoryStore::of($this->config, $userId, (int)$c->getId());
+			if ($where !== null && !CategoryStore::isSecret($filedNow[(string)$c->getName()] ?? null)) {
+				$filedNow[(string)$c->getName()] = $where;
+			}
+		}
+		$backupCats = is_array($struct['categories'] ?? null) ? $struct['categories'] : [];
+		$backupMeta = is_array($backupCats['meta'] ?? null) ? $backupCats['meta'] : [];
+		if ($mode === 'overwrite') {
+			// the categories of the backup, the empty ones among them
+			foreach ((is_array($backupCats['order'] ?? null) ? $backupCats['order'] : []) as $n) {
+				if (is_string($n)) {
+					CategoryStore::ensure($this->config, $userId, $n, is_array($backupMeta[$n] ?? null) ? $backupMeta[$n] : null);
+				}
+			}
+		}
 		if ($mode === 'overwrite') {
 			foreach ($this->collections->findAllForUser($userId) as $c) {
 				$cid0 = (int)$c->getId();
@@ -3060,6 +3236,14 @@ class RegiBaseService {
 				'fields' => $fields,
 			]);
 			$cid = (int)$created['id'];
+			$now = $filedNow[$name] ?? null;
+			$cat = is_string($col['category'] ?? null) ? CategoryStore::name($col['category']) : null;
+			// no word in the backup, or "none" for what is in a secret category now: as it is now
+			if ($cat === null || ($cat === '' && CategoryStore::isSecret($now))) {
+				CategoryStore::file($this->config, $userId, $cid, (string)($now['name'] ?? ''), $now['meta'] ?? null);
+			} else {
+				CategoryStore::file($this->config, $userId, $cid, $cat, is_array($backupMeta[$cat] ?? null) ? $backupMeta[$cat] : null);
+			}
 			$ce = $this->collections->findForUser($cid, $userId);
 			if (!empty($col['key_wrap'])) {
 				$ce->setKeyWrap((string)$col['key_wrap']);

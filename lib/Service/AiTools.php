@@ -498,10 +498,21 @@ class AiTools {
 			throw new \InvalidArgumentException('At most 200 records at once.');
 		}
 		$made = [];
-		foreach ($records as $data) {
+		$failed = [];
+		$grp = 'ai-' . bin2hex(random_bytes(8));   // one "Undo" takes back the whole call
+		foreach (array_values($records) as $i => $data) {
 			$data = is_array($data) ? $data : [];
-			$this->checkWrite($uid, $cid, $data);
-			$made[] = (int)$this->service->createRecord($uid, $cid, $data, true)['id'];
+			try {
+				$this->checkWrite($uid, $cid, $data);
+				$made[] = (int)$this->service->createRecord($uid, $cid, $data, true, $grp)['id'];
+			} catch (\Throwable $e) {
+				if ($made === []) {
+					throw $e;
+				}
+				// it stops here, and says what was added before
+				$failed[] = ['index' => $i, 'why' => $e instanceof \InvalidArgumentException || $e instanceof FieldRuleException ? $e->getMessage() : (new \ReflectionClass($e))->getShortName()];
+				break;
+			}
 		}
 		$titles = [];
 		foreach ($made as $rid) {
@@ -510,7 +521,13 @@ class AiTools {
 			} catch (\Throwable $e) {
 			}
 		}
-		return ['created' => count($made), 'ids' => $made, '_report' => self::report($this->l($uid)->t('Add records'), $titles, count($made))];
+		$out = ['created' => count($made), 'ids' => $made, '_report' => self::report($this->l($uid)->t('Add records'), $titles, count($made))];
+		if ($failed !== []) {
+			$out['failed'] = $failed;
+			$out['not_added'] = count($records) - count($made);
+			$out['_report'] .= ' / ' . $this->l($uid)->t('Failed') . ' — ' . $out['not_added'];
+		}
+		return $out;
 	}
 
 	private function updateRecords(string $uid, array $updates): array {
@@ -520,6 +537,7 @@ class AiTools {
 		$done = [];
 		$doneNames = [];
 		$failed = [];
+		$grp = 'ai-' . bin2hex(random_bytes(8));
 		foreach ($updates as $u) {
 			$id = (int)($u['id'] ?? 0);
 			$patch = is_array($u['data'] ?? null) ? $u['data'] : [];
@@ -528,7 +546,7 @@ class AiTools {
 				$cid = (int)$r['collection_id'];
 				$this->mustSee($uid, $cid);
 				$this->checkWrite($uid, $cid, $patch);
-				$saved = $this->service->updateRecord($uid, $id, array_merge((array)($r['data'] ?? []), $patch));
+				$saved = $this->service->updateRecord($uid, $id, array_merge((array)($r['data'] ?? []), $patch), $grp);
 				$done[] = $id;
 				$doneNames[] = (string)($saved['title'] ?? $r['title'] ?? '');
 			} catch (\Throwable $e) {

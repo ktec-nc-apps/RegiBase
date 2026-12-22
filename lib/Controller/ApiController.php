@@ -946,7 +946,8 @@ class ApiController extends Controller {
 			$noHistory = in_array($this->request->getParam('_noHistory'), ['1', 'true', true], true);
 			$manualVersion = in_array($this->request->getParam('_manualVersion'), ['1', 'true', true], true);
 			$base = $this->request->getParam('_base');
-			return new JSONResponse($this->service->updateRecord($this->uid(), $id, is_array($data) ? $data : [], is_string($grp) ? $grp : null, $noHistory, $manualVersion, is_string($base) ? $base : null));
+			return new JSONResponse($this->service->updateRecord($this->uid(), $id, is_array($data) ? $data : [], is_string($grp) ? $grp : null, $noHistory, $manualVersion, is_string($base) ? $base : null,
+				released: is_array($released = $this->request->getParam('_released')) ? array_values(array_filter($released, 'is_string')) : []));
 		} catch (\OCA\RegiBase\Service\ConflictException $e) {
 			return new JSONResponse(['error' => $this->appL10n()->t('Somebody else saved this record after you opened it.'), 'code' => 'conflict'], Http::STATUS_CONFLICT);
 		} catch (LockedException $e) {

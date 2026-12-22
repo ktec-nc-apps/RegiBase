@@ -2,6 +2,19 @@
 
 All notable changes to RegiBase.
 
+## 0.26.1 — 2026-12-22
+
+Fixes. Please update. (不具合の修正です。更新してください。)
+
+### Fixed
+- Saving the settings no longer deletes operation history. (設定を保存しても、操作履歴が消えないようにしました。)
+- Setting, changing or removing the master key now also covers large (compressed) history entries. (マスターキーの変更が、圧縮して保存した履歴にも反映されます。)
+- Attachments now go with records that are moved or copied to another collection. (レコードを移動・コピーすると、添付ファイルも移動・複製されます。)
+- A required field that holds values can be deleted again. (値のある必須項目を削除できます。)
+- Restoring a backup or undoing a deletion keeps the category, sort order, dates and shares. (復元や削除の取り消しで、カテゴリ・並び順・日時・共有が戻ります。)
+- A duplicate of a collection in a secret category stays in that category. (シークレットカテゴリのコレクションの複製も、同じカテゴリに入ります。)
+- Bulk changes made by the AI are undone in one step. (AI による一括の変更は、1 回で元に戻せます。)
+
 ## 0.26.0 — 2026-12-17
 
 A moved or duplicated record goes to the front, the same actions everywhere, and hints that no longer hide under the pointer.

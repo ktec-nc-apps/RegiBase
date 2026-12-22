@@ -40,12 +40,13 @@ class HistoryService {
 
 	public function setLimit(string $userId, int $n): int {
 		$n = max(0, min(self::MAX_LIMIT, $n));
+		// Only the setting is stored: all history is kept (owner, 2026-09-29), so saving
+		// the settings must not delete any of it.
 		$this->config->setUserValue($userId, Application::APP_ID, 'undo_limit', (string)$n);
-		$this->mapper->pruneToLimit($userId, $n);
 		return $n;
 	}
 
-	/** Append one inverse entry, then prune to the retention limit. */
+	/** Append one inverse entry. */
 	public function record(string $userId, string $op, ?int $collectionId, string $summary, array $undo, ?string $grp = null): void {
 		// Every change and deletion in a collection is kept (owner, 2026-09-29): a
 		// count limit shared by all collections let one saved form of 29 records
@@ -57,7 +58,7 @@ class HistoryService {
 		$e->setCollectionId($collectionId);
 		$e->setSummary(mb_substr($summary, 0, 255));
 		$e->setGrp($grp);
-		$e->setUndoData($this->encode($undo));
+		$e->setUndoData(self::pack($undo));
 		$e->setUndone(false);
 		$e->setCreatedAt(gmdate('Y-m-d\TH:i:s\Z'));
 		$this->mapper->insert($e);
@@ -151,7 +152,7 @@ class HistoryService {
 					$p['createdIds'] = array_map($rid, is_array($p['createdIds'] ?? null) ? $p['createdIds'] : []);
 					break;
 			}
-			$e->setUndoData($this->encode($p));
+			$e->setUndoData(self::pack($p));
 			if ((int)$e->getCollectionId() === $oldCid) {
 				$e->setCollectionId($newCid);
 			}
@@ -175,7 +176,11 @@ class HistoryService {
 	}
 
 	public function decode(HistoryEntity $e): array {
-		$raw = (string)$e->getUndoData();
+		return self::unpack((string)$e->getUndoData());
+	}
+
+	/** The payload of a stored undo_data value (plain JSON, or "gz:" + base64 of compressed JSON). */
+	public static function unpack(string $raw): array {
 		if ($raw === '') {
 			return [];
 		}
@@ -188,7 +193,8 @@ class HistoryService {
 		return is_array($d) ? $d : [];
 	}
 
-	private function encode(array $undo): string {
+	/** A payload as it is stored: compressed when large. */
+	public static function pack(array $undo): string {
 		$json = json_encode($undo, JSON_UNESCAPED_UNICODE);
 		if ($json === false) {
 			$json = '{}';

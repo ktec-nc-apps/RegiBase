@@ -639,6 +639,61 @@ class ImageService {
 		}
 	}
 
+	/** Whether file $id lies inside $folder (one set aside in it does not count). */
+	public function isInFolder(string $userId, string $id, string $folder): bool {
+		$folder = trim($this->sanitizePath($folder), '/');
+		$node = $folder === '' ? null : $this->nodeById($userId, $id);
+		if ($node === null) {
+			return false;
+		}
+		try {
+			$rel = ltrim((string)$this->rootFolder->getUserFolder($userId)->getRelativePath($node->getPath()), '/');
+		} catch (\Throwable $e) {
+			return false;
+		}
+		return str_starts_with($rel, $folder . '/') && !str_starts_with($rel, $folder . '/' . self::HOLD . '/');
+	}
+
+	/** Move file $id into $folder; it keeps its id (and a name of its own there). */
+	public function moveInto(string $userId, string $id, string $folder): bool {
+		$node = $this->nodeById($userId, $id);
+		if ($node === null) {
+			return false;
+		}
+		try {
+			$dir = $this->ensurePath($userId, $folder);
+			$node->move($dir->getPath() . '/' . self::freeName($dir, $node->getName()));
+			return true;
+		} catch (\Throwable $e) {
+			return false;
+		}
+	}
+
+	/** Copy file $id into $folder and return the copy's id, or null when it could not be made. */
+	public function copyInto(string $userId, string $id, string $folder): ?string {
+		$node = $this->nodeById($userId, $id);
+		if ($node === null) {
+			return null;
+		}
+		try {
+			$dir = $this->ensurePath($userId, $folder);
+			return (string)$node->copy($dir->getPath() . '/' . self::freeName($dir, $node->getName()))->getId();
+		} catch (\Throwable $e) {
+			return null;
+		}
+	}
+
+	private static function freeName(Folder $dir, string $name): string {
+		$dot = strrpos($name, '.');
+		$base = $dot ? substr($name, 0, $dot) : $name;
+		$ext = $dot ? substr($name, $dot) : '';
+		$try = $name;
+		for ($i = 2; $dir->nodeExists($try); $i++) {
+			$try = $base . ' (' . $i . ')' . $ext;
+		}
+		return $try;
+	}
+
 	/**
 	 * Resolve an attached file for download (documents + notes only).
 	 * @return array{content:string,mime:string,name:string}|null
