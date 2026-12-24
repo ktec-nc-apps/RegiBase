@@ -40,15 +40,17 @@
   function str(v) { return v == null ? '' : String(v); }
 
   // ------------------------------------------------------------------ CSV
-  /** RFC 4180: quotes, doubled quotes, line breaks inside a quoted field, CRLF or LF, a BOM. */
-  function parseCsv(text, delim) {
+  /** RFC 4180: quotes, doubled quotes, line breaks inside a quoted field, CRLF or LF, a BOM.
+   *  esc: inside quotes \" is a quote and \\ a backslash (the CSV of KeePass 1.x). */
+  function parseCsv(text, delim, esc) {
     text = String(text).replace(/^﻿/, '');
     delim = delim || detectDelimiter(text);
     const rows = []; let row = []; let cur = ''; let q = false; let any = false;
     for (let i = 0; i < text.length; i++) {
       const c = text[i];
       if (q) {
-        if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c;
+        if (esc && c === '\\' && (text[i + 1] === '"' || text[i + 1] === '\\')) cur += text[++i];
+        else if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c;
       } else if (c === '"' && cur === '') { q = true; any = true; }
       else if (c === delim) { row.push(cur); cur = ''; any = true; }
       else if (c === '\n' || c === '\r') {
@@ -90,7 +92,7 @@
     { id: 'keepass-csv', label: 'KeePass (CSV)',
       match: (h) => hasAll(h, 'group', 'title', 'username', 'password', 'url', 'notes'),
       entry: (r) => ({ title: r.title, group: r.group, url: r.url, username: r.username, password: r.password, notes: r.notes }) },
-    { id: 'keepass1-csv', label: 'KeePass 1.x (CSV)',
+    { id: 'keepass1-csv', label: 'KeePass 1.x (CSV)', esc: true,   // keepass.info/help/base/importexport.html
       match: (h) => hasAll(h, 'account', 'login name', 'password', 'web site'),
       entry: (r) => ({ title: r.account, url: r['web site'], username: r['login name'], password: r.password, notes: r.comments }) },
     { id: 'bitwarden-csv', label: 'Bitwarden (CSV)',
@@ -131,9 +133,10 @@
   }
 
   function fromCsv(text) {
-    const { headers, records } = table(parseCsv(text));
+    let { headers, records } = table(parseCsv(text));
     const fmt = CSV_FORMATS.find((f) => f.match(headers));
     if (!fmt) return null;
+    if (fmt.esc) records = table(parseCsv(text, undefined, true)).records;
     const entries = records.map((r) => entry(fmt.entry(r))).filter((e) => e.title || e.url || e.username || e.password || e.notes);
     return { format: fmt.id, label: fmt.label, entries, warnings: [], skipped: { attachments: 0, history: 0 } };
   }
