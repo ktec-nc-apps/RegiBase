@@ -911,6 +911,8 @@ class ApiController extends Controller {
 	public function recordVersions(int $id): JSONResponse {
 		try {
 			return new JSONResponse(['versions' => $this->service->recordVersions($this->uid(), $id)]);
+		} catch (LockedException $e) {
+			return $this->locked();
 		} catch (ForbiddenException $e) {
 			return $this->forbidden();
 		} catch (DoesNotExistException $e) {
@@ -922,6 +924,8 @@ class ApiController extends Controller {
 	public function readRecordVersion(int $id, int $number): JSONResponse {
 		try {
 			return new JSONResponse(['data' => $this->service->readRecordVersion($this->uid(), $id, $number)]);
+		} catch (LockedException $e) {
+			return $this->locked();
 		} catch (ForbiddenException $e) {
 			return $this->forbidden();
 		} catch (DoesNotExistException $e) {
@@ -934,6 +938,8 @@ class ApiController extends Controller {
 		$number = (int)($this->request->getParam('number') ?? 0);
 		try {
 			return new JSONResponse($this->service->restoreRecordVersion($this->uid(), $id, $number));
+		} catch (KeyChangedException $e) {
+			return $this->keyChanged();
 		} catch (LockedException $e) {
 			return $this->locked();
 		} catch (ForbiddenException $e) {
