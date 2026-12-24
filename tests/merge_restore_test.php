@@ -1,7 +1,7 @@
 <?php
 /**
  * Merging a backup: records that differ only in their attachments are records of their own,
- * nothing comes in twice, and no copies of attachments are left over.
+ * nothing comes in twice, and no copies of attachments are left over. And a backup of any size can be restored.
  *
  * Run: RB_TEST_DB_SOCKET=/path/s.sock php tests/merge_restore_test.php
  */
@@ -58,5 +58,19 @@ attempt('into an empty collection of the same name', function () use ($leftOver)
 	merge($w, $zip);
 	check('one of the same values and no attachment, the others all', shown($w, $c) === ['+picture', '+picture', 'Hotel+picture', 'Hotel+picture', 'Taxi'], json_encode(shown($w, $c)));
 	check('no copies are left over', $leftOver($w) === [], json_encode($leftOver($w)));
+});
+attempt('a backup over 64 MB', function (): void {
+	[$w, $c] = receipts([['Small', false]]);
+	for ($i = 0; $i < 9; $i++) {
+		$w->conn->insert('oc_regibase_records', ['collection_id' => $c, 'data' => json_encode(['name' => "Long $i" . str_repeat(' text', 1600000)]), 'reading' => '', 'created_at' => '', 'updated_at' => '', 'sort' => $i + 2]);
+	}
+	$zip = $w->call('POST', 'backup', ['password' => 'pw'])[1];
+	$had = ini_get('memory_limit');
+	ini_set('memory_limit', '2G');
+	[$st, $res] = $w->call('POST', 'restore', ['password' => 'pw', 'dataUrl' => $zip, 'mode' => 'overwrite']);
+	check('is restored where PHP has the memory for it', $st === 200 && $res['records'] === 10, $st . ' ' . json_encode($res));
+	ini_set('memory_limit', '512M');
+	check('and refused where it has not', $w->call('POST', 'restore', ['password' => 'pw', 'dataUrl' => $zip, 'mode' => 'overwrite'])[0] === 400);
+	ini_set('memory_limit', $had);
 });
 finish();

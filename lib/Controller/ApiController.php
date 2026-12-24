@@ -1455,7 +1455,7 @@ class ApiController extends Controller {
 		$zip->setPassword($zipPassword);
 		// a data.json that unpacks to more than this is refused before it is read (review P10)
 		$st = $zip->statName('data.json');
-		if (is_array($st) && (int)($st['size'] ?? 0) > self::BACKUP_JSON_MAX) {
+		if (is_array($st) && (int)($st['size'] ?? 0) > self::backupJsonMax()) {
 			$zip->close();
 			@unlink($tmp);
 			return new JSONResponse(['error' => $l->t('The archive contents are invalid')], Http::STATUS_BAD_REQUEST);
@@ -1645,8 +1645,18 @@ class ApiController extends Controller {
 	/** Shortest password an archive may be given of its own (review K10). */
 	private const ARCHIVE_PASSWORD_MIN = 8;
 
-	/** Largest data.json a restore will unpack (64 MB). */
+	/** Largest data.json a restore will always unpack (64 MB). */
 	private const BACKUP_JSON_MAX = 64 * 1024 * 1024;
+
+	/**
+	 * Largest data.json a restore will unpack here: an eighth of the memory PHP may use, since
+	 * reading it takes three to nine times its size. A backup is written whatever its size, and
+	 * one over the fixed limit could not be restored on the very server that made it.
+	 */
+	private static function backupJsonMax(): int {
+		$limit = (int)(float)ini_get('memory_limit') < 0 ? 0 : (int)\OCP\Util::computerFileSize((string)ini_get('memory_limit'));
+		return max(self::BACKUP_JSON_MAX, $limit > 0 ? intdiv($limit, 8) : 1024 * 1024 * 1024);
+	}
 
 	/** Whether a backup's data.json has the shape importAll() needs, all the way down. */
 	private static function backupLooksWhole(array $struct): bool {
