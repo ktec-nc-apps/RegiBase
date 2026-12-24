@@ -23,7 +23,7 @@ $w->call('POST', "collections/$c/shares", ['recipient' => 'locked', 'perm' => 'd
 
 $read = [['GET', "collections/$c"], ['GET', "collections/$c/export?format=csv"], ['GET', "collections/$c/export?format=json"], ['GET', "collections/$c/records"], ['GET', "records/$r"], ['GET', "records/$r/versions"], ['GET', "records/$r/versions/$ver"]];
 $write = [
-	['PATCH', "collections/$c", ['name' => 'X']], ['DELETE', "collections/$c"], ['POST', "collections/$c/duplicate", ['withRecords' => true]], ['PUT', "collections/$c/fields", ['fields' => [FIELDS[0]]]],
+	['PATCH', "collections/$c", ['name' => 'X']], ['DELETE', "collections/$c"], ['POST', "collections/$c/duplicate", ['with_records' => true]], ['PUT', "collections/$c/fields", ['fields' => [FIELDS[0]]]],
 	['GET', "collections/$c/shares"], ['POST', "collections/$c/shares", ['recipient' => 'other', 'perm' => 'delete']], ['PATCH', "collections/$c/shares/viewer", ['perm' => 'delete']], ['DELETE', "collections/$c/shares/viewer"],
 	['PUT', "collections/$c/record-order", ['ids' => [$r]]], ['POST', "collections/$c/records", ['data' => ['name' => 'new']]], ['PUT', "records/$r", ['data' => ['name' => 'changed']]], ['DELETE', "records/$r"],
 	['POST', "collections/$c/records/bulk", ['updates' => [['id' => $r, 'data' => ['name' => 'changed']]]]], ['POST', "records/$r/versions/restore", ['number' => $ver]],

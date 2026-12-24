@@ -103,7 +103,7 @@ attempt('one user', function () use ($first, $count, $pick): void {
 				'order' => $w->call('PUT', "collections/$c/record-order", ['ids' => array_reverse($rs)], $b),
 				'fields' => $w->call('PUT', "collections/$c/fields", ['fields' => $fields], $b),
 				'settings' => $w->call('PATCH', "collections/$c", ['name' => "N$i", 'color' => '#111111', 'key_head' => true], $b),
-				'duplicate' => $w->call('POST', "collections/$c/duplicate", ['withRecords' => true], $b),
+				'duplicate' => $w->call('POST', "collections/$c/duplicate", ['with_records' => true], $b),
 				'drop' => $w->call('DELETE', "collections/$c", [], $b),
 				'move', 'copy' => count($cs) < 2 ? [0] : $w->call('POST', 'transfer', ['sourceCollectionId' => $c, 'targetCollectionId' => $pick(array_diff($cs, [$c])), 'mode' => $k, 'recordIds' => array_slice($rs, 0, 2),
 					'mapping' => ['t' => 't', 'p' => 'p', 'n' => 'n', 'm' => 'm'], 'dropSecrets' => true], $b),
