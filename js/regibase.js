@@ -3443,15 +3443,17 @@
           r.readAsDataURL(file);
         });
       },
-      postImage(dataUrl, key) {
+      /** form: the record's form the picture was chosen in; another record may be open by the time it has been sent */
+      postImage(dataUrl, key, form) {
         return api('images', { method: 'POST', body: JSON.stringify({ dataUrl, collection_id: this.current ? this.current.id : 0 }) })
-          .then(({ id }) => { this.form[key] = id; });
+          .then(({ id }) => { form[key] = id; });
       },
       async handleImageFile(file, f) {
         if (!file) return;
+        const form = this.form;
         if (file.type && file.type.indexOf('image/') !== 0) { alert(T('Please choose an image file')); return; }
         if (f.type === 'image_crop') {
-          try { const dataUrl = await this.readFileAsDataURL(file); this.openCropper(dataUrl, f); }
+          try { const dataUrl = await this.readFileAsDataURL(file); if (form === this.form) this.openCropper(dataUrl, f); }
           catch (e) { alert(T('Could not load the image')); }
           return;
         }
@@ -3459,7 +3461,7 @@
         const max = o.max === 0 ? 0 : (o.max > 0 ? o.max : 1600);
         try {
           const dataUrl = max > 0 ? await this.downscaleImage(file, max, 0.85, o.format || 'jpeg') : await this.readFileAsDataURL(file);
-          await this.postImage(dataUrl, f.key);
+          await this.postImage(dataUrl, f.key, form);
         } catch (err) { alert(T('Failed to import the image') + ': ' + (err.message || err)); }
       },
       onImagePick(e, f) {
@@ -3541,7 +3543,7 @@
         S.box = { x: dirX > 0 ? ax : ax - nw, y: dirY > 0 ? ay : ay - nh, w: nw, h: nh };
       },
       async confirmCrop() {
-        const S = this.cropper;
+        const S = this.cropper; const form = this.form;
         if (!this._cropImg) return;
         this.cropper.busy = true;
         try {
@@ -3553,7 +3555,7 @@
           cv.width = outW; cv.height = Math.max(1, outH);
           cv.getContext('2d').drawImage(this._cropImg, sx, sy, sw, sh, 0, 0, outW, outH);
           const dataUrl = cv.toDataURL(this.formatMime(S.format || 'jpeg'), 0.9);
-          await this.postImage(dataUrl, S.key);
+          await this.postImage(dataUrl, S.key, form);
           this.cropper.open = false;
         } catch (e) { alert(T('Failed to crop') + ': ' + (e.message || e)); }
         finally { this.cropper.busy = false; }
@@ -3594,13 +3596,14 @@
       },
       async handleDocFile(file, f) {
         if (!file) return;
+        const form = this.form;
         const name = file.name || '';
         const ext = (name.split('.').pop() || '').toLowerCase();
         if (!['pdf', 'odt', 'ods', 'odp', 'docx', 'xlsx'].includes(ext)) { alert(T('Supported formats: PDF / Word (docx) / Excel (xlsx) / ODF (odt, ods, odp)')); return; }
         try {
           const dataUrl = await this.readFileAsDataURL(file);
           const res = await api('files', { method: 'POST', body: JSON.stringify({ dataUrl, name, collection_id: this.current ? this.current.id : 0 }) });
-          this.form[f.key] = res.id;
+          form[f.key] = res.id;
           this.setFileMeta(res.id, { id: res.id, name: res.name, ext, is_note: false, kind: ext === 'pdf' ? 'pdf' : 'office' });
           this.showToast(T('File attached'));
         } catch (e) { alert(T('Failed to import the file') + ': ' + (e.message || e)); }

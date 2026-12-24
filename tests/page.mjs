@@ -3,7 +3,7 @@
  * Vue and the DOM are stand-ins, and its requests go to RegiBase on the test database
  * (dbserver.php). For what the page does with keys and values, not for how it looks.
  *
- *   const srv = await server({ fresh: true });      needs RB_TEST_DB_SOCKET (see dbworld.php)
+ *   const srv = await server({ fresh: true });      needs RB_TEST_DB_SOCKET (see dbworld.php); files: true for attachments
  *   const p = await page(srv, { browser: 'browser-1' });
  *   await p.vm.selectCollection(id);
  *
@@ -19,8 +19,8 @@ import vm from 'node:vm';
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** @returns {Promise<null|{send(q:object):Promise<object>, sql(s:string,a?:any[]):Promise<object[]>, stop():void}>} null: no database, said so */
-export async function server({ fresh = false } = {}) {
-  const php = spawn('php', [join(here, 'dbserver.php'), ...(fresh ? ['--fresh'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
+export async function server({ fresh = false, files = false } = {}) {
+  const php = spawn('php', [join(here, 'dbserver.php'), ...(fresh ? ['--fresh'] : []), ...(files ? ['--files'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
   const wait = []; let first;
   const ready = new Promise((r) => { first = r; });
   const lines = createInterface({ input: php.stdout });

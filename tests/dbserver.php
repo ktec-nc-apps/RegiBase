@@ -10,6 +10,10 @@ declare(strict_types=1);
 require __DIR__ . '/dbworld.php';
 
 $w = dbWorld(in_array('--fresh', $argv, true));
+if (in_array('--files', $argv, true)) {   // the users' Files, for attachments (filetree.php)
+	require __DIR__ . '/filetree.php';
+	$w->tree = new FileTree();
+}
 echo "ready\n";
 while (($line = fgets(STDIN)) !== false) {
 	$q = json_decode($line, true);
