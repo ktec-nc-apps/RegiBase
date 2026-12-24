@@ -42,6 +42,11 @@ t('KeePass 1.x CSV', () => {
   const r = one('"Account","Login Name","Password","Web Site","Comments"\n"Mail","me","pw","https://m.test","c"\n');
   assert.strictEqual(r.format, 'keepass1-csv'); assert.deepStrictEqual([r.entries[0].title, r.entries[0].username, r.entries[0].url], ['Mail', 'me', 'https://m.test']);
 });
+t('KeePass 1.x CSV: \\" is a quote and \\\\ a backslash, as KeePass writes them', () => {
+  // keepass.info/help/base/importexport.html
+  const r = one('"Account","Login Name","Password","Web Site","Comments"\r\n"A","DOM\\\\me","x\\"y,z","",""\r\n"B","b","end\\\\","https://b.test","two\r\nlines"\r\n');
+  assert.deepStrictEqual(r.entries.map((e) => [e.title, e.username, e.password, e.url, e.notes]), [['A', 'DOM\\me', 'x"y,z', '', ''], ['B', 'b', 'end\\', 'https://b.test', 'two\r\nlines']]);
+});
 t('Bitwarden CSV (custom fields in one cell, the folder as the group)', () => {
   const r = one('folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\nWork,1,login,GitHub,"n1","pin: 1234\nteam: red",0,https://github.com,me,pw,JBSWY3DP\n');
   assert.strictEqual(r.format, 'bitwarden-csv'); const e = r.entries[0];
@@ -123,6 +128,23 @@ t('collection: more custom fields than fit go into the notes', () => {
 });
 
 // ---- a collection -> entries
+t('collection: a protected custom field never goes into the notes (they are plain text), however many there are', () => {
+  const e = P.entry({ title: 'many', custom: Array.from({ length: 60 }, (_, i) => ({ name: 'f' + i, value: 'v' + i, secret: i >= 50 })) });
+  const c = P.toCollection([e], L);
+  const notes = c.records[0][P.FIELD_KEYS ? P.FIELD_KEYS.memo : 'memo'];
+  assert.ok(notes.includes('f49: v49') && !/v5\d/.test(notes), notes);
+  assert.ok(e.custom.slice(50).every((x) => c.fields.some((f) => f.label === x.name && f.secret && c.records[0][f.key] === x.value)));
+});
+t('collection: two custom fields of one name in an entry (Bitwarden allows it) are both kept', () => {
+  const r = P.fromText('b.json', JSON.stringify({ encrypted: false, folders: [], items: [{ type: 1, name: 'Bank', fields: [{ name: 'PIN', value: '1111', type: 1 }, { name: 'PIN', value: '2222', type: 1 }, { name: null, value: 'unnamed', type: 0 }, { name: 'PIN 2', value: '3333', type: 0 }], login: {} }] }));
+  const c = P.toCollection(r.entries, L);
+  assert.deepStrictEqual(Object.values(c.records[0]).filter((v) => v !== 'Bank').sort(), ['1111', '2222', '3333', 'unnamed']);
+  assert.ok(c.fields.filter((f) => ['1111', '2222'].includes(c.records[0][f.key])).every((f) => f.secret));
+});
+t('back out: a picture or file field (a number of a file in Nextcloud) is not written', () => {
+  const e = P.fromCollection([{ key: 'title', label: 'T', type: 'text', is_title: true }, { key: 'pic', label: 'Photo', type: 'image' }], [{ data: { title: 'x', pic: '1234' } }]);
+  assert.deepStrictEqual(e[0].custom, []);
+});
 t('back out: the collection this module makes comes back as the same entries', () => {
   const entries = [P.entry({ title: 'A', group: 'G/H', url: 'https://a', username: 'u', password: 'p', totp: 'T', notes: 'n', tags: ['x', 'y'], custom: [{ name: '暗証番号', value: '4321', secret: true }] })];
   const c = P.toCollection(entries, L); const back = P.fromCollection(c.fields, c.records.map((d) => ({ data: d })));

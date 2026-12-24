@@ -148,7 +148,7 @@
     const warnings = []; let notLogin = 0;
     const entries = (data.items || []).map((it) => {
       const login = it.login || {};
-      const custom = (it.fields || []).map((f) => ({ name: f.name, value: f.type === 2 ? (f.value === 'true' ? '✓' : '') : f.value, secret: f.type === 1 }));
+      const custom = (it.fields || []).map((f) => ({ name: f.name || 'Field', value: f.type === 2 ? (f.value === 'true' ? '✓' : '') : f.value, secret: f.type === 1 }));
       const uris = (login.uris || []).map((u) => u && u.uri).filter(Boolean);
       uris.slice(1).forEach((u, i) => custom.push({ name: 'URL ' + (i + 2), value: u }));
       if (it.type === 3 && it.card) { // card
@@ -431,6 +431,17 @@
     return f;
   }
 
+  /** The custom fields of one entry, each under a name of its own: Bitwarden allows a name twice ("PIN", "PIN 2"). */
+  function ownNames(custom) {
+    const used = new Set(custom.map((c) => c.name)); const seen = new Set();
+    return custom.map((c) => {
+      if (!seen.has(c.name)) { seen.add(c.name); return c; }
+      let n = 2; while (used.has(c.name + ' ' + n)) n++;
+      used.add(c.name + ' ' + n);
+      return { ...c, name: c.name + ' ' + n };
+    });
+  }
+
   /**
    * The collection that holds the entries, and one record per entry.
    * @param {object[]} entries @param {Record<string,string>} L labels: title, group, url, username, password, totp, notes, tags, kpid
@@ -447,22 +458,24 @@
     if (used((e) => e.totp)) fields.push({ key: FIELD_KEYS.totp, label: L.totp, type: 'password', secret: true });
     if (used((e) => e.notes)) fields.push({ key: FIELD_KEYS.memo, label: L.notes, type: 'textarea' });
     if (used((e) => e.tags.length)) fields.push({ key: FIELD_KEYS.tags, label: L.tags, type: 'text' });
-    // custom fields: one per distinct name, as many as fit
-    const names = []; const secret = {};
-    for (const e of entries) for (const c of e.custom) { if (!names.includes(c.name)) names.push(c.name); if (c.secret) secret[c.name] = true; }
-    const kept = names.slice(0, CUSTOM_MAX); const keyOf = {};
+    // custom fields: one per distinct name, as many as fit; a protected one always gets a field,
+    // since the notes, where the rest go, are plain text
+    const names = []; const secret = Object.create(null); const keyOf = Object.create(null);
+    const customs = entries.map((e) => ownNames(e.custom));
+    for (const l of customs) for (const c of l) { if (!names.includes(c.name)) names.push(c.name); if (c.secret) secret[c.name] = true; }
+    const kept = names.filter((n, i) => i < CUSTOM_MAX || secret[n]);
     kept.forEach((n, i) => { keyOf[n] = 'c' + (i + 1); fields.push({ key: keyOf[n], label: n, type: secret[n] ? 'password' : 'text', secret: !!secret[n] }); });
     const withUuid = used((e) => e.uuid);
     if (withUuid) fields.push(uuidField(L.kpid, source));
     let moved = 0;
-    const records = entries.map((e) => {
+    const records = entries.map((e, i) => {
       const d = {};
       if (withUuid && e.uuid) d[UUID_KEY] = e.uuid;
       const set = (key, v) => { if (v !== '' && v != null) d[key] = v; };
       set(FIELD_KEYS.title, e.title || e.url || e.username || '(no title)'); set(FIELD_KEYS.group, e.group); set(FIELD_KEYS.url, e.url); set(FIELD_KEYS.username, e.username);
       set(FIELD_KEYS.password, e.password); set(FIELD_KEYS.totp, e.totp); set(FIELD_KEYS.tags, e.tags.join(', '));
       let notes = e.notes;
-      for (const c of e.custom) { if (keyOf[c.name]) set(keyOf[c.name], c.value); else { notes += (notes ? '\n' : '') + c.name + ': ' + c.value; moved++; } }
+      for (const c of customs[i]) { if (keyOf[c.name]) set(keyOf[c.name], c.value); else { notes += (notes ? '\n' : '') + c.name + ': ' + c.value; moved++; } }
       set(FIELD_KEYS.memo, notes);
       return d;
     });
@@ -505,7 +518,7 @@
       const d = rec.data || rec; const get = (r) => (role[r] ? str(d[role[r]]) : '');
       const custom = [];
       for (const f of fields) {
-        if (taken.has(f.key)) continue;
+        if (taken.has(f.key) || FILE_TYPES.includes(f.type)) continue;
         const v = str(d[f.key]); if (v === '') continue;
         custom.push({ name: f.label || f.key, value: v, secret: !!f.secret });
       }
@@ -550,7 +563,7 @@
     }
     if (!role.title) { const t = out.find((f) => f.is_title) || out[0]; if (t) role.title = t.key; }
     // custom fields: matched by label; a new name gets a new field
-    const customKey = {};
+    const customKey = Object.create(null);
     for (const f of out) if (!taken.has(f.key) && f.label && !(f.label in customKey)) customKey[f.label] = f.key;
     const fileKeys = new Set(Object.values(role)); // the fields the file "owns": the roles, and the custom names it has
     for (const e of entries) for (const c of e.custom) {
