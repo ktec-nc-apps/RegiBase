@@ -344,10 +344,14 @@ class AiTools {
 		return $out;
 	}
 
-	/** The collections a reading tool looks at. */
-	private function targets(string $uid, array $a): array {
+	/**
+	 * The collections a reading tool looks at. When none is named, one that a share password
+	 * keeps closed is passed over and named in $closed: it used to end the whole search.
+	 */
+	private function targets(string $uid, array $a, array &$closed): array {
 		$visible = $this->visible($uid);
-		$ids = is_array($a['collection_ids'] ?? null) && $a['collection_ids'] !== [] ? array_map('intval', $a['collection_ids']) : array_keys($visible);
+		$named = is_array($a['collection_ids'] ?? null) && $a['collection_ids'] !== [];
+		$ids = $named ? array_map('intval', $a['collection_ids']) : array_keys($visible);
 		$cat = is_string($a['category'] ?? null) ? trim($a['category']) : null;
 		$out = [];
 		foreach ($ids as $id) {
@@ -357,9 +361,21 @@ class AiTools {
 			if ($cat !== null && $visible[$id]['category'] !== $cat) {
 				continue;
 			}
+			if (!$named && !empty($visible[$id]['has_password'])) {
+				try {
+					$this->service->getCollection($uid, $id);
+				} catch (LockedException $e) {
+					$closed[] = (string)($visible[$id]['name'] ?? '');
+					continue;
+				}
+			}
 			$out[] = $id;
 		}
 		return $out;
+	}
+
+	private static function notSearched(array $closed): array {
+		return $closed === [] ? [] : ['not_searched' => $closed, 'why' => 'These collections were shared with a password and are closed to the assistant. Say so.'];
 	}
 
 	private static function norm(string $s): string {
@@ -421,7 +437,8 @@ class AiTools {
 	}
 
 	private function findRecords(string $uid, array $a): array {
-		$ids = $this->targets($uid, $a);
+		$closed = [];
+		$ids = $this->targets($uid, $a, $closed);
 		$rows = $this->rows($uid, $ids);
 		$words = array_filter(explode(' ', self::norm((string)($a['query'] ?? ''))), fn ($w) => $w !== '');
 		if ($words !== []) {
@@ -438,11 +455,12 @@ class AiTools {
 		$limit = max(1, min(500, (int)($a['limit'] ?? 200)));
 		$offset = max(0, (int)($a['offset'] ?? 0));
 		$page = array_slice($rows, $offset, $limit);
-		return ['total' => count($rows), 'offset' => $offset, 'records' => count($page) === 1 ? $page : array_map([self::class, 'shorten'], $page)];
+		return self::notSearched($closed) + ['total' => count($rows), 'offset' => $offset, 'records' => count($page) === 1 ? $page : array_map([self::class, 'shorten'], $page)];
 	}
 
 	private function findDuplicates(string $uid, array $a): array {
-		$ids = $this->targets($uid, $a);
+		$closed = [];
+		$ids = $this->targets($uid, $a, $closed);
 		$want = array_values(array_filter(array_map(fn ($s) => self::norm((string)$s), (array)($a['fields'] ?? [])), fn ($s) => $s !== ''));
 		$groups = [];
 		$used = [];
@@ -484,7 +502,7 @@ class AiTools {
 			}
 		}
 		$out = array_values(array_filter($groups, fn ($g) => count($g) > 1));
-		return ['fields_used' => $used, 'groups' => count($out), 'duplicates' => array_map(static fn ($g) => array_map([self::class, 'shorten'], $g), $out)];
+		return self::notSearched($closed) + ['fields_used' => $used, 'groups' => count($out), 'duplicates' => array_map(static fn ($g) => array_map([self::class, 'shorten'], $g), $out)];
 	}
 
 	// ---- changing ----
