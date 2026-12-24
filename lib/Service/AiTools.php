@@ -32,6 +32,8 @@ class AiTools {
 	private const OPEN_TTL = 3600;
 	/** The most characters a tool hands back. */
 	private const OUT_MAX = 60000;
+	/** The most characters of one value. */
+	private const TEXT_MAX = 2000;
 	private const CAT_OPEN = 'regibase_cat_open';
 	private const ATTACH = ['image', 'image_crop', 'file'];
 
@@ -156,7 +158,7 @@ class AiTools {
 			'find_records' => [
 				'kind' => 'read',
 				'label' => $l->t('Find records'),
-				'description' => 'Records of one or more collections (all the person can see when collection_ids is left out), each as {id, collection, data: {field key: value}}. Secret fields are never included. query: words that must all appear in the non-secret values (case and width ignored). Up to limit (default 200, at most 500) from offset.',
+				'description' => 'Records of one or more collections (all the person can see when collection_ids is left out), each as {id, collection, data: {field key: value}}. Secret fields are never included. query: words that must all appear in the non-secret values (case and width ignored). Up to limit (default 200, at most 500) from offset. cut_fields names the fields whose text is longer than what is shown: never write such a text back, the rest of it would be lost; find that record alone (limit 1) to get it whole.',
 				'input' => ['type' => 'object', 'properties' => [
 					'collection_ids' => $ids, 'category' => ['type' => 'string'], 'query' => ['type' => 'string'],
 					'limit' => ['type' => 'integer'], 'offset' => ['type' => 'integer'],
@@ -166,7 +168,7 @@ class AiTools {
 			'find_duplicates' => [
 				'kind' => 'read',
 				'label' => $l->t('Find duplicates'),
-				'description' => 'Groups of records that are the same in the given fields (matched by field key or label, case, width and spaces ignored), within and across the collections given (all the person can see when left out; or one category by name, "" = uncategorized). fields left out: the title field. Returns only groups of two or more, with each record\'s values; secret_fields_filled names the secret fields that hold a value (never the value) -- keep that record when removing duplicates.',
+				'description' => 'Groups of records that are the same in the given fields (matched by field key or label, case, width and spaces ignored), within and across the collections given (all the person can see when left out; or one category by name, "" = uncategorized). fields left out: the title field. Returns only groups of two or more, with each record\'s values; secret_fields_filled names the secret fields that hold a value (never the value) -- keep that record when removing duplicates. cut_fields: as in find_records.',
 				'input' => ['type' => 'object', 'properties' => [
 					'collection_ids' => $ids, 'category' => ['type' => 'string'],
 					'fields' => ['type' => 'array', 'items' => ['type' => 'string']],
@@ -389,7 +391,7 @@ class AiTools {
 						continue;
 					}
 					if (isset($fields[$k])) {
-						$data[$k] = is_string($v) ? mb_substr($v, 0, 2000) : $v;
+						$data[$k] = $v;
 					} elseif (isset($secret[$k])) {
 						$filled[] = $secret[$k]; // only that it has a value, never the value
 					}
@@ -402,6 +404,20 @@ class AiTools {
 			}
 		}
 		return $rows;
+	}
+
+	/**
+	 * A long text goes to the assistant shortened, once it has been searched and compared in
+	 * full; which fields were, it is told, or it would write the short text back over the long one.
+	 */
+	private static function shorten(array $row): array {
+		foreach ($row['data'] as $k => $v) {
+			if (is_string($v) && mb_strlen($v) > self::TEXT_MAX) {
+				$row['data'][$k] = mb_substr($v, 0, self::TEXT_MAX);
+				$row['cut_fields'][] = (string)$k;
+			}
+		}
+		return $row;
 	}
 
 	private function findRecords(string $uid, array $a): array {
@@ -421,7 +437,8 @@ class AiTools {
 		}
 		$limit = max(1, min(500, (int)($a['limit'] ?? 200)));
 		$offset = max(0, (int)($a['offset'] ?? 0));
-		return ['total' => count($rows), 'offset' => $offset, 'records' => array_slice($rows, $offset, $limit)];
+		$page = array_slice($rows, $offset, $limit);
+		return ['total' => count($rows), 'offset' => $offset, 'records' => count($page) === 1 ? $page : array_map([self::class, 'shorten'], $page)];
 	}
 
 	private function findDuplicates(string $uid, array $a): array {
@@ -467,7 +484,7 @@ class AiTools {
 			}
 		}
 		$out = array_values(array_filter($groups, fn ($g) => count($g) > 1));
-		return ['fields_used' => $used, 'groups' => count($out), 'duplicates' => $out];
+		return ['fields_used' => $used, 'groups' => count($out), 'duplicates' => array_map(static fn ($g) => array_map([self::class, 'shorten'], $g), $out)];
 	}
 
 	// ---- changing ----
@@ -681,7 +698,8 @@ class AiTools {
 				$new[] = $old[$key]; // a secret or attachment field stays exactly as it was
 				continue;
 			}
-			$in = self::fieldIn($f, $i);
+			// what is left out of a field that is there stays as it was, not a text field without a name
+			$in = self::fieldIn($f + (isset($old[$key]) ? ['label' => $old[$key]['label'], 'type' => $old[$key]['type']] : []), $i);
 			$new[] = isset($old[$key]) ? array_merge($old[$key], $in, isset($in['options']) ? [] : ['options' => $old[$key]['options'] ?? null]) : $in;
 		}
 		$kept = array_flip(array_map(fn ($f) => (string)$f['key'], $new));

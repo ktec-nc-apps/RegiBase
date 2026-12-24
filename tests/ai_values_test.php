@@ -35,4 +35,23 @@ $del = $run('deleteRecords', 'alice', [$a, $b]);
 check('never has a password in it', !str_contains(json_encode([$up, $del]), 'hunter'), json_encode([$up['_report'], $del['_report']]));
 check('and still names what can be named', str_contains($up['_report'], 'Named') && str_contains($del['_report'], 'Named'), $up['_report']);
 
+echo "== a long text\n";
+$c = $w->coll('alice', 'Notes', [['key' => 'title', 'is_title' => true], ['key' => 'memo', 'type' => 'textarea']]);
+$long = str_repeat('line of a long memo. ', 200);
+$r1 = $w->record($c, ['title' => 'One', 'memo' => $long . 'ends with walrus']);
+$r2 = $w->record($c, ['title' => 'Two', 'memo' => $long . 'ends with badger']);
+$ids = static fn (array $out): array => array_column($out['records'], 'id');
+check('is searched to its end', $ids($run('findRecords', 'alice', ['collection_ids' => [$c], 'query' => 'walrus'])) === [$r1]);
+check('two that differ only at the end are no duplicates', $run('findDuplicates', 'alice', ['collection_ids' => [$c], 'fields' => ['memo']])['groups'] === 0);
+$all = $run('findRecords', 'alice', ['collection_ids' => [$c]])['records'];
+check('is shortened among others, and the assistant is told', mb_strlen($all[0]['data']['memo']) === 2000 && ($all[0]['cut_fields'] ?? null) === ['memo'], json_encode($all[0]['cut_fields'] ?? null));
+$one = $run('findRecords', 'alice', ['collection_ids' => [$c], 'query' => 'badger'])['records'][0];
+check('and is whole when the record is asked for alone', $one['data']['memo'] === $long . 'ends with badger' && !isset($one['cut_fields']));
+
+echo "== fields given only in part\n";
+$c = (int)$w->svc->createCollection('alice', ['name' => 'T', 'fields' => [['key' => 't', 'label' => 'Title', 'type' => 'text', 'is_title' => true], ['key' => 'd', 'label' => 'Day', 'type' => 'date']]])['id'];
+$run('setFields', 'alice', $c, [['key' => 't', 'label' => 'Name', 'is_title' => true], ['key' => 'd', 'label' => 'Date']]);
+$f = array_map(static fn ($x) => $x['key'] . ':' . $x['label'] . ':' . $x['type'], $w->svc->getCollection('alice', $c)['fields']);
+check('keep the type they had', $f === ['t:Name:text', 'd:Date:date'], json_encode($f));
+
 finish();

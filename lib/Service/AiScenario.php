@@ -228,7 +228,7 @@ TXT;
 		$name = is_string($context['collection'] ?? null) ? trim($context['collection']) : '';
 		$records = is_array($context['records'] ?? null) ? $context['records'] : [];
 		$out = ['The records of the open collection' . ($name !== '' ? ' "' . mb_substr($name, 0, 200) . '"' : '')
-			. ' (secret fields are left out entirely), record by record:'];
+			. ' (secret fields are left out entirely; a value is shown without its line breaks and up to its 500th character, so get the record with find_records before you change a text), record by record:'];
 		if ($records === []) {
 			$out[] = '(no records to show)';
 			return implode("\n", $out);
