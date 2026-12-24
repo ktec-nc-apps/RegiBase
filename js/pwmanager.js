@@ -786,7 +786,7 @@
     const recycle = recycleId(db); let acc = '';
     for (const part of path.split(GROUP_SEP).map((s) => s.trim()).filter(Boolean)) {
       acc += GROUP_SEP + part;
-      if (!cache[acc]) cache[acc] = g.groups.find((c) => c.name === part && !(recycle && c.uuid && c.uuid.id === recycle)) || db.createGroup(g, part);
+      if (!cache[acc]) cache[acc] = g.groups.find((c) => str(c.name).trim() === part && !(recycle && c.uuid && c.uuid.id === recycle)) || db.createGroup(g, part);
       g = cache[acc];
     }
     return g;
@@ -821,7 +821,9 @@
     const writeEntry = (en, d) => {
       const f = en.fields; const role = P.role; const get = (r) => (role[r] ? str(d[role[r]]) : null);
       const setStd = (name, v, protect) => { if (v == null) return; const cur = plain(f.get(name), k); if (cur === v && (f.get(name) != null || v === '')) return; f.set(name, protect ? k.ProtectedValue.fromString(v) : v); };
-      setStd('Title', get('title'), f.get('Title') instanceof k.ProtectedValue);
+      // an entry without a title stands in RegiBase under its address or user name: not written into it
+      const shown = role.title ? str(viewOf(en)[role.title]) : null;
+      if (plain(f.get('Title'), k) !== '' || get('title') !== shown) setStd('Title', get('title'), f.get('Title') instanceof k.ProtectedValue);
       setStd('UserName', get('username'), f.get('UserName') instanceof k.ProtectedValue);
       setStd('Password', get('password'), true);
       setStd('URL', get('url'), f.get('URL') instanceof k.ProtectedValue);
@@ -837,8 +839,9 @@
         f.set(name, (fd.secret || old instanceof k.ProtectedValue) ? k.ProtectedValue.fromString(v) : v);
       }
       if (role.group) {
-        const want = str(d[role.group]).split(GROUP_SEP).map((s) => s.trim()).filter(Boolean).join(GROUP_SEP);
-        if (want !== groupPath(db, en.parentGroup)) db.move(en, groupAt(db, want, cache));
+        const tidy = (path) => str(path).split(GROUP_SEP).map((s) => s.trim()).filter(Boolean).join(GROUP_SEP);
+        const want = tidy(d[role.group]);
+        if (want !== tidy(groupPath(db, en.parentGroup))) db.move(en, groupAt(db, want, cache));
       }
     };
     const viewOf = (en) => P.dataOf(entryOf(en, groupPath(db, en.parentGroup), k));
