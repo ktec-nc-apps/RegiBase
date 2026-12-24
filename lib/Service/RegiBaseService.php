@@ -492,9 +492,10 @@ class RegiBaseService {
 	}
 
 	/**
-	 * The held attachments nothing can bring back any more -- no record names them and
-	 * no version keeps a record that does -- go to the trash. Called when a collection's
-	 * snapshots are cleared.
+	 * The held attachments nothing can bring back any more -- no record names them, and
+	 * no version or change still to be undone keeps a record that does -- go to the trash.
+	 * Called when a collection's snapshots are cleared. Two collections can have one save
+	 * folder: what the other one still has a use for stays.
 	 */
 	private function purgeHeld(int $collectionId): void {
 		$this->keys->later(fn () => $this->purgeHeldNow($collectionId));
@@ -508,29 +509,25 @@ class RegiBaseService {
 		}
 		$owner = (string)$c->getUserId();
 		$folder = (string)$c->getFilesFolder();
-		$held = $this->images->heldIds($owner, $folder);
-		if (!$held) {
-			return;
-		}
-		$keys = array_map(fn ($f) => $f['key'], $this->attachmentFields($collectionId));
-		$used = [];
-		$note = function (array $d) use (&$used, $keys) {
-			foreach ($keys as $k) {
-				if (isset($d[$k]) && is_scalar($d[$k])) {
-					$used[(string)$d[$k]] = true;
+		$left = array_fill_keys($this->images->heldIds($owner, $folder), true);
+		foreach ($left === [] ? [] : $this->collections->findAllForUser($owner) as $o) {
+			if ($this->images->normalizePath((string)$o->getFilesFolder()) !== $this->images->normalizePath($folder)) {
+				continue;
+			}
+			$oid = (int)$o->getId();
+			$left = array_diff_key($left, $this->attachmentIdsIn($oid));
+			$keys = array_map(fn ($f) => $f['key'], $this->attachmentFields($oid));
+			foreach ($this->journal->heldData($oid) as $d) {
+				foreach ($keys as $k) {
+					if (isset($d[$k]) && is_scalar($d[$k])) {
+						unset($left[(string)$d[$k]]);
+					}
 				}
 			}
-		};
-		foreach ($this->records->findForCollection($collectionId) as $r) {
-			$note(json_decode($r->getData() ?: '{}', true) ?: []);
+			$left = array_diff_key($left, $this->history->stillNamed($oid, $left));
 		}
-		foreach ($this->journal->heldData($collectionId) as $d) {
-			$note($d);
-		}
-		foreach ($held as $id) {
-			if (!isset($used[$id])) {
-				$this->images->trashIfOwned($owner, $id, $folder);
-			}
+		foreach (array_keys($left) as $id) {
+			$this->images->trashIfOwned($owner, (string)$id, $folder);
 		}
 	}
 
@@ -871,7 +868,8 @@ class RegiBaseService {
 
 	/**
 	 * Save folders (Files-relative) currently used by this user's collections,
-	 * excluding collection $exceptId (0 = none). Keyed by folder path.
+	 * excluding collection $exceptId (0 = none). Keyed by folder path as it is in Files:
+	 * "RegiBase/Memo." is stored that way, and is the folder "RegiBase/Memo".
 	 * @return array<string,string> folder => collection name
 	 */
 	private function foldersInUse(string $userId, int $exceptId): array {
@@ -880,7 +878,7 @@ class RegiBaseService {
 			if ((int)$c->getId() === $exceptId) {
 				continue;
 			}
-			$f = trim((string)$c->getFilesFolder());
+			$f = $this->images->normalizePath((string)$c->getFilesFolder());
 			if ($f !== '') {
 				$used[$f] = $c->getName();
 			}
@@ -915,13 +913,46 @@ class RegiBaseService {
 	public function collectionFolderConflict(string $userId, array $input, ?IL10N $l = null): ?string {
 		$l = $l ?? $this->l;
 		$folder = $this->intendedFolderFor($userId, $input, $l);
-		return isset($this->foldersInUse($userId, 0)[$folder]) ? $folder : null;
+		return isset($this->foldersInUse($userId, 0)[$this->images->normalizePath($folder)]) ? $folder : null;
 	}
 
-	/** Is $folder the save folder of some other collection (not $exceptId)? */
+	/**
+	 * Does some other collection (not $exceptId) keep its files in $folder, or in a folder
+	 * inside it? A collection named "Clients/2026" is in the folder of one named "Clients".
+	 */
 	public function folderSharedByOthers(string $userId, int $exceptId, string $folder): bool {
-		$folder = trim($folder);
-		return $folder !== '' && isset($this->foldersInUse($userId, $exceptId)[$folder]);
+		$folder = $this->images->normalizePath($folder);
+		foreach ($folder === '' ? [] : array_keys($this->foldersInUse($userId, $exceptId)) as $f) {
+			if (str_starts_with($f . '/', $folder . '/')) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The save folder of a collection is $new now: its files go there. The folder itself is
+	 * moved, unless another collection keeps files in it too: then only this one's go.
+	 */
+	private function moveSaveFolder(string $userId, int $id, string $old, string $new): void {
+		if (!$this->folderSharedByOthers($userId, $id, $old)) {
+			if ($old === '' || !$this->images->renameFolder($userId, $old, $new)) {
+				$this->images->ensureFolderExists($userId, $new);
+			}
+			return;
+		}
+		$this->images->ensureFolderExists($userId, $new);
+		$theirs = [];
+		foreach ($this->collections->findAllForUser($userId) as $o) {
+			if ((int)$o->getId() !== $id && str_starts_with($this->images->normalizePath((string)$o->getFilesFolder()) . '/', $this->images->normalizePath($old) . '/')) {
+				$theirs += $this->attachmentIdsIn((int)$o->getId());
+			}
+		}
+		foreach (array_keys(array_diff_key($this->attachmentIdsIn($id), $theirs)) as $f) {
+			if ($this->images->isInFolder($userId, (string)$f, $old)) {
+				$this->images->moveInto($userId, (string)$f, $new);
+			}
+		}
 	}
 
 	/**
@@ -932,7 +963,7 @@ class RegiBaseService {
 		$used = $this->foldersInUse($userId, 0);
 		$candidate = $base . '/' . $name;
 		$i = 1;
-		while (isset($used[$candidate]) || $this->images->folderExists($userId, $candidate)) {
+		while (isset($used[$this->images->normalizePath($candidate)]) || $this->images->folderExists($userId, $candidate)) {
 			$i++;
 			$candidate = $base . '/' . $name . ' (' . $i . ')';
 		}
@@ -1172,9 +1203,7 @@ class RegiBaseService {
 			// it shows up in Files. The title-triggered rename below is left to
 			// handle the rename-on-rename_folder case.
 			if ($newFolder !== '' && $newFolder !== $oldFolder && empty($patch['rename_folder'])) {
-				if ($oldFolder === '' || !$this->images->renameFolder($userId, $oldFolder, $newFolder)) {
-					$this->images->ensureFolderExists($userId, $newFolder);
-				}
+				$this->moveSaveFolder($userId, $id, $oldFolder, $newFolder);
 			}
 		}
 		if (isset($patch['map_provider']) && in_array((string)$patch['map_provider'], self::MAP_PROVIDERS, true)) {
@@ -1221,7 +1250,7 @@ class RegiBaseService {
 					// Rename the physical Files folder if it exists (non-fatal:
 					// it may not have been created yet if no attachment was saved).
 					try {
-						$this->images->renameFolder($userId, $folder, $newFolder);
+						$this->moveSaveFolder($userId, $id, $folder, $newFolder);
 					} catch (\Throwable $e) {
 						// ignore — the stored path is updated regardless
 					}

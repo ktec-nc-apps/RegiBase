@@ -190,8 +190,12 @@ final class DbWorld {
 		return $this->made[$c] = new $c(...$args);
 	}
 
-	/** The Files side: nothing on disk. */
+	/** The Files side: nothing on disk, or a FileTree (filetree.php) with the app's own ImageService on it. */
+	public ?object $tree = null;
 	public function files(): S\ImageService {
+		if ($this->tree !== null) {
+			return $this->made[S\ImageService::class] ??= new S\ImageService($this->tree->root(), OC::$server->get(OCP\IConfig::class));
+		}
 		return $this->made[S\ImageService::class] ??= new class extends S\ImageService {
 			public function __construct() {}
 			public function getBaseFolder(string $u): string { return 'RegiBase'; }

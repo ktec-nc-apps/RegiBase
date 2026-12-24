@@ -121,6 +121,27 @@ class HistoryService {
 	}
 
 	/**
+	 * Those of $ids (as keys) that a change in the collection still waiting to be undone, whoever
+	 * made it, has as a value somewhere: an attachment it can bring back.
+	 */
+	public function stillNamed(int $collectionId, array $ids): array {
+		$out = [];
+		foreach ($ids === [] ? [] : $this->mapper->idsIn($collectionId) as $id) {
+			$h = $this->mapper->one($id);
+			if ($h === null || $h->getUndone()) {
+				continue;
+			}
+			$p = $this->decode($h);
+			array_walk_recursive($p, static function ($v) use ($ids, &$out): void {
+				if ((is_string($v) || is_int($v)) && isset($ids[$v])) {
+					$out[$v] = true;
+				}
+			});
+		}
+		return $out;
+	}
+
+	/**
 	 * Before the user's history is cleared: of their changes in other people's collections a
 	 * mark stays (which record, which fields; no value), under nobody's name. Undo by the
 	 * others needs it, or it would write over those changes without a word.
