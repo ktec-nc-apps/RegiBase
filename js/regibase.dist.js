@@ -9478,15 +9478,17 @@ return function render(_ctx, _cache) {
           r.readAsDataURL(file);
         });
       },
-      postImage(dataUrl, key) {
+      /** form: the record's form the picture was chosen in; another record may be open by the time it has been sent */
+      postImage(dataUrl, key, form) {
         return api('images', { method: 'POST', body: JSON.stringify({ dataUrl, collection_id: this.current ? this.current.id : 0 }) })
-          .then(({ id }) => { this.form[key] = id; });
+          .then(({ id }) => { form[key] = id; });
       },
       async handleImageFile(file, f) {
         if (!file) return;
+        const form = this.form;
         if (file.type && file.type.indexOf('image/') !== 0) { alert(T('Please choose an image file')); return; }
         if (f.type === 'image_crop') {
-          try { const dataUrl = await this.readFileAsDataURL(file); this.openCropper(dataUrl, f); }
+          try { const dataUrl = await this.readFileAsDataURL(file); if (form === this.form) this.openCropper(dataUrl, f); }
           catch (e) { alert(T('Could not load the image')); }
           return;
         }
@@ -9494,7 +9496,7 @@ return function render(_ctx, _cache) {
         const max = o.max === 0 ? 0 : (o.max > 0 ? o.max : 1600);
         try {
           const dataUrl = max > 0 ? await this.downscaleImage(file, max, 0.85, o.format || 'jpeg') : await this.readFileAsDataURL(file);
-          await this.postImage(dataUrl, f.key);
+          await this.postImage(dataUrl, f.key, form);
         } catch (err) { alert(T('Failed to import the image') + ': ' + (err.message || err)); }
       },
       onImagePick(e, f) {
@@ -9576,7 +9578,7 @@ return function render(_ctx, _cache) {
         S.box = { x: dirX > 0 ? ax : ax - nw, y: dirY > 0 ? ay : ay - nh, w: nw, h: nh };
       },
       async confirmCrop() {
-        const S = this.cropper;
+        const S = this.cropper; const form = this.form;
         if (!this._cropImg) return;
         this.cropper.busy = true;
         try {
@@ -9588,7 +9590,7 @@ return function render(_ctx, _cache) {
           cv.width = outW; cv.height = Math.max(1, outH);
           cv.getContext('2d').drawImage(this._cropImg, sx, sy, sw, sh, 0, 0, outW, outH);
           const dataUrl = cv.toDataURL(this.formatMime(S.format || 'jpeg'), 0.9);
-          await this.postImage(dataUrl, S.key);
+          await this.postImage(dataUrl, S.key, form);
           this.cropper.open = false;
         } catch (e) { alert(T('Failed to crop') + ': ' + (e.message || e)); }
         finally { this.cropper.busy = false; }
@@ -9629,13 +9631,14 @@ return function render(_ctx, _cache) {
       },
       async handleDocFile(file, f) {
         if (!file) return;
+        const form = this.form;
         const name = file.name || '';
         const ext = (name.split('.').pop() || '').toLowerCase();
         if (!['pdf', 'odt', 'ods', 'odp', 'docx', 'xlsx'].includes(ext)) { alert(T('Supported formats: PDF / Word (docx) / Excel (xlsx) / ODF (odt, ods, odp)')); return; }
         try {
           const dataUrl = await this.readFileAsDataURL(file);
           const res = await api('files', { method: 'POST', body: JSON.stringify({ dataUrl, name, collection_id: this.current ? this.current.id : 0 }) });
-          this.form[f.key] = res.id;
+          form[f.key] = res.id;
           this.setFileMeta(res.id, { id: res.id, name: res.name, ext, is_note: false, kind: ext === 'pdf' ? 'pdf' : 'office' });
           this.showToast(T('File attached'));
         } catch (e) { alert(T('Failed to import the file') + ': ' + (e.message || e)); }
@@ -10442,9 +10445,9 @@ return function render(_ctx, _cache) {
         return String(v);
       },
       async decryptSecretsOf(rec) {
-        const out = {};
+        const out = {}; const mine = this.openDecrypted;   // emptied for this record by the caller
         for (const f of this.current.fields) { if (f.secret) out[f.key] = await this.secretPlain(rec.data[f.key]); }
-        this.openDecrypted = out;
+        if (this.openDecrypted === mine) this.openDecrypted = out;   // else another record has been opened meanwhile
       },
       openEncSetup() { this.encForm = { cur: '', next: '', next2: '', busy: false, progress: '', err: '', remember: true }; this.modal = { type: 'encSetup' }; },
       openEncChange() { this.encForm = { cur: '', next: '', next2: '', busy: false, progress: '', err: '', remember: true }; this.modal = { type: 'encChange' }; },
@@ -11977,6 +11980,9 @@ return function render(_ctx, _cache) {
         const wasOpen = new Set((this.current.fields || []).filter((f) => !f.secret).map((f) => f.key));
         const madeSecret = newFields.some((f) => f.secret && wasOpen.has(f.key));
         const put = (id, data, base) => api('records/' + id, { method: 'PUT', body: JSON.stringify({ data, _key, _base: base, _undoGroup: grp, _released: released }) });
+        // the fields stay as they are, so what was already written goes back to what it was
+        const back = async () => { for (const [cr, base] of done) { try { await put(cr.id, cr.was, base); } catch (e2) { /* it is in the snapshots */ } } };
+        const failed = async (e) => { alert(T('Failed') + ': ' + (e.message || e)); await this.loadRecords(); return false; };
         try {
           // somebody saved one of them since they were read: found out before any is written
           if (changed.length) {
@@ -11984,12 +11990,17 @@ return function render(_ctx, _cache) {
             if (changed.some((cr) => now.has(cr.id) && now.get(cr.id) !== cr.base)) throw new Error(T('Somebody else saved this record after you opened it.'));
           }
           for (const cr of changed) { const r = await put(cr.id, cr.data, cr.base); done.push([cr, r.updated_at || '']); }
-        } catch (e) {
-          // the fields stay as they are, so what was already written goes back to what it was
-          for (const [cr, base] of done) { try { await put(cr.id, cr.was, base); } catch (e2) { /* it is in the snapshots */ } }
-          alert(T('Failed') + ': ' + (e.message || e)); await this.loadRecords(); return false;
+        } catch (e) { await back(); return failed(e); }
+        let c;
+        try { c = await api('collections/' + cid + '/fields', { method: 'PUT', body: JSON.stringify({ fields: newFields, _undoGroup: grp }) }); } catch (e) {
+          // The records are already made for the new fields. They go back too, unless only the
+          // answer was lost and the fields are the new ones.
+          const sig = (fs) => JSON.stringify((fs || []).map((f) => [f.key, f.type, !!f.secret]));
+          let now = null; try { now = await api('collections/' + cid); } catch (e2) { /* no connection: they are in the snapshots */ }
+          if (now && sig(now.fields) === sig(this.current.fields)) await back();
+          if (now) this.current = now;
+          return failed(e);
         }
-        const c = await api('collections/' + this.current.id + '/fields', { method: 'PUT', body: JSON.stringify({ fields: newFields, _undoGroup: grp }) });
         this.current = c; this.modal = null; this.schemaPlan = null; this.schemaAck = false;
         // what the field held before is in the versions and the history as plain text
         if (madeSecret) { try { await this.sealCollection(c, false); } catch (e) { alert(T('Failed') + ': ' + (e.message || e)); } }
@@ -12027,6 +12038,7 @@ return function render(_ctx, _cache) {
         this.editingBase = rec.updated_at || '';   // when it was opened: another save since then is not overwritten unasked (review J18)
         this.editingCollectionId = this.current ? this.current.id : null;
         this.editingKey = this.recordsKey || '';
+        const form = this.form;
         for (const f of this.current.fields) {
           // masked secrets in a shared collection: leave the field blank & read-only,
           // the original ciphertext is preserved on save (see saveRecord)
@@ -12038,6 +12050,7 @@ return function render(_ctx, _cache) {
             // failed)" in its place, encrypted, and the real value was gone (review J4).
             // The field is left empty; left empty, the original is kept as it is.
             const plain = await this.secretPlain(rec.data[f.key]);
+            if (this.form !== form) return;   // another record has been opened meanwhile
             if (plain === T('(decryption failed)')) { this.editBroken[f.key] = true; this.form[f.key] = ''; continue; }
             this.form[f.key] = plain;
             continue;

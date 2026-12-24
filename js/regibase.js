@@ -5945,6 +5945,9 @@
         const wasOpen = new Set((this.current.fields || []).filter((f) => !f.secret).map((f) => f.key));
         const madeSecret = newFields.some((f) => f.secret && wasOpen.has(f.key));
         const put = (id, data, base) => api('records/' + id, { method: 'PUT', body: JSON.stringify({ data, _key, _base: base, _undoGroup: grp, _released: released }) });
+        // the fields stay as they are, so what was already written goes back to what it was
+        const back = async () => { for (const [cr, base] of done) { try { await put(cr.id, cr.was, base); } catch (e2) { /* it is in the snapshots */ } } };
+        const failed = async (e) => { alert(T('Failed') + ': ' + (e.message || e)); await this.loadRecords(); return false; };
         try {
           // somebody saved one of them since they were read: found out before any is written
           if (changed.length) {
@@ -5952,12 +5955,17 @@
             if (changed.some((cr) => now.has(cr.id) && now.get(cr.id) !== cr.base)) throw new Error(T('Somebody else saved this record after you opened it.'));
           }
           for (const cr of changed) { const r = await put(cr.id, cr.data, cr.base); done.push([cr, r.updated_at || '']); }
-        } catch (e) {
-          // the fields stay as they are, so what was already written goes back to what it was
-          for (const [cr, base] of done) { try { await put(cr.id, cr.was, base); } catch (e2) { /* it is in the snapshots */ } }
-          alert(T('Failed') + ': ' + (e.message || e)); await this.loadRecords(); return false;
+        } catch (e) { await back(); return failed(e); }
+        let c;
+        try { c = await api('collections/' + cid + '/fields', { method: 'PUT', body: JSON.stringify({ fields: newFields, _undoGroup: grp }) }); } catch (e) {
+          // The records are already made for the new fields. They go back too, unless only the
+          // answer was lost and the fields are the new ones.
+          const sig = (fs) => JSON.stringify((fs || []).map((f) => [f.key, f.type, !!f.secret]));
+          let now = null; try { now = await api('collections/' + cid); } catch (e2) { /* no connection: they are in the snapshots */ }
+          if (now && sig(now.fields) === sig(this.current.fields)) await back();
+          if (now) this.current = now;
+          return failed(e);
         }
-        const c = await api('collections/' + this.current.id + '/fields', { method: 'PUT', body: JSON.stringify({ fields: newFields, _undoGroup: grp }) });
         this.current = c; this.modal = null; this.schemaPlan = null; this.schemaAck = false;
         // what the field held before is in the versions and the history as plain text
         if (madeSecret) { try { await this.sealCollection(c, false); } catch (e) { alert(T('Failed') + ': ' + (e.message || e)); } }
