@@ -4410,9 +4410,9 @@
         return String(v);
       },
       async decryptSecretsOf(rec) {
-        const out = {};
+        const out = {}; const mine = this.openDecrypted;   // emptied for this record by the caller
         for (const f of this.current.fields) { if (f.secret) out[f.key] = await this.secretPlain(rec.data[f.key]); }
-        this.openDecrypted = out;
+        if (this.openDecrypted === mine) this.openDecrypted = out;   // else another record has been opened meanwhile
       },
       openEncSetup() { this.encForm = { cur: '', next: '', next2: '', busy: false, progress: '', err: '', remember: true }; this.modal = { type: 'encSetup' }; },
       openEncChange() { this.encForm = { cur: '', next: '', next2: '', busy: false, progress: '', err: '', remember: true }; this.modal = { type: 'encChange' }; },
@@ -5995,6 +5995,7 @@
         this.editingBase = rec.updated_at || '';   // when it was opened: another save since then is not overwritten unasked (review J18)
         this.editingCollectionId = this.current ? this.current.id : null;
         this.editingKey = this.recordsKey || '';
+        const form = this.form;
         for (const f of this.current.fields) {
           // masked secrets in a shared collection: leave the field blank & read-only,
           // the original ciphertext is preserved on save (see saveRecord)
@@ -6006,6 +6007,7 @@
             // failed)" in its place, encrypted, and the real value was gone (review J4).
             // The field is left empty; left empty, the original is kept as it is.
             const plain = await this.secretPlain(rec.data[f.key]);
+            if (this.form !== form) return;   // another record has been opened meanwhile
             if (plain === T('(decryption failed)')) { this.editBroken[f.key] = true; this.form[f.key] = ''; continue; }
             this.form[f.key] = plain;
             continue;

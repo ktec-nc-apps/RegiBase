@@ -1,5 +1,6 @@
 /**
- * An attachment goes into the record it was chosen for, also when another record has been
+ * What is still on its way when another record is opened does not get into that one (page.mjs):
+ * a picture or file being sent, a secret value being decrypted. An attachment goes into the record it was chosen for, also when another record has been
  * opened by the time it has been sent (page.mjs).
  *
  * Run: RB_TEST_DB_SOCKET=/path/s.sock node tests/page_attach_test.mjs
@@ -10,7 +11,7 @@ const check = (name, ok, got = '') => { console.log((ok ? 'PASS  ' : 'FAIL  ') +
 const srv = await server({ fresh: true, files: true }); if (!srv) process.exit(0);
 let wait = 0;
 const p = await page(srv, { slow: () => wait });
-const fields = [{ key: 't', label: 'Name', type: 'text', is_title: true }, { key: 'pic', label: 'Picture', type: 'image' }, { key: 'doc', label: 'File', type: 'file' }];
+const fields = [{ key: 't', label: 'Name', type: 'text', is_title: true }, { key: 'pic', label: 'Picture', type: 'image' }, { key: 'doc', label: 'File', type: 'file' }, { key: 'pw', label: 'Password', type: 'password', secret: true }];
 const c = (await p.raw('POST', 'collections', { name: 'A', fields })).body.id;
 await p.vm.loadCollections(); await p.vm.selectCollection(c);
 await p.save(null, { t: 'A' }); await p.save(null, { t: 'B' }); await p.vm.loadRecords();
@@ -26,6 +27,13 @@ for (const [what, put, key] of [['a picture', () => p.vm.handleImageFile({ type:
   await new Promise((r) => setTimeout(r, 20)); await p.vm.editRecord(rec('B')); await sending;
   check(what + ' still on its way when the next record is opened is not put into that one', !p.vm.form[key], JSON.stringify(p.vm.form));
 }
+// decrypting A takes longer than decrypting B
+await p.vm.editRecord(rec('A')); p.vm.form.pw = 'secret of A'; await p.vm.saveRecord(); await p.vm.editRecord(rec('B')); p.vm.form.pw = 'secret of B'; await p.vm.saveRecord(); await p.vm.loadRecords();
+p.vm.secretPlain = async (v) => { await new Promise((r) => setTimeout(r, String(v).endsWith('A') ? 60 : 5)); return v || ''; };
+let a = p.vm.editRecord(rec('A')); await p.vm.editRecord(rec('B')); await a;
+check('the form of B holds the secret of B', p.vm.form.pw === 'secret of B' && p.vm.form.t === 'B', JSON.stringify(p.vm.form));
+p.vm.openRecord(rec('A')); p.vm.openRecord(rec('B')); await new Promise((r) => setTimeout(r, 100));
+check('and so does its card', p.vm.openDecrypted.pw === 'secret of B', JSON.stringify(p.vm.openDecrypted));
 srv.stop();
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASS');
 process.exit(bad ? 1 : 0);
