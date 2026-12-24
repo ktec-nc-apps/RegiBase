@@ -2730,7 +2730,7 @@ class RegiBaseService {
 		foreach ($old + $new as $k => $v) {
 			$a = $old[$k] ?? null;
 			$b = $new[$k] ?? null;
-			if ($a !== $b && !(!empty($secret[(string)$k]) && is_string($a) && !str_starts_with($a, 'rbenc1:') && is_string($b) && str_starts_with($b, 'rbenc1:'))) {
+			if ($a !== $b && !(!empty($secret[(string)$k]) && is_scalar($a) && !str_starts_with((string)$a, 'rbenc1:') && is_string($b) && str_starts_with($b, 'rbenc1:'))) {
 				return false;
 			}
 		}

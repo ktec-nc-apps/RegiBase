@@ -257,10 +257,16 @@ class SecretSweep {
 		return $map;
 	}
 
-	/** The values of $data a key change must see. */
+	/**
+	 * The values of $data a key change must see, as text. A number field keeps numbers: left out
+	 * here, a PIN in a field made secret stayed readable with a master key set, and nobody was told.
+	 */
 	public static function pick(array $data, array $keys): array {
 		$out = [];
 		foreach ($data as $k => $v) {
+			if (is_int($v) || is_float($v)) {
+				$v = (string)json_encode($v);   // every digit, whatever "precision" is set to
+			}
 			if (is_string($v) && $v !== '' && (in_array((string)$k, $keys, true) || str_starts_with($v, self::ENC))) {
 				$out[(string)$k] = $v;
 			}
