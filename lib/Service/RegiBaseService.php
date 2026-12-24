@@ -2053,6 +2053,12 @@ class RegiBaseService {
 		return null;
 	}
 
+	/**
+	 * Put a deleted or moved record back, under the id it had: the older changes still waiting
+	 * to be undone and the versions by session name it by that id. Under a new one they no
+	 * longer found it, and undoing them changed nothing while it was reported as done.
+	 * (Entries made before the id was kept bring the record back under a new id, as before.)
+	 */
 	private function reinsertRecord(array $rec): ?int {
 		$cid = (int)($rec['collectionId'] ?? 0);
 		if ($cid <= 0) {
@@ -2061,6 +2067,10 @@ class RegiBaseService {
 		$data = is_array($rec['data'] ?? null) ? $rec['data'] : [];
 		$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($cid));
 		$e = new RecordEntity();
+		$id = (int)($rec['id'] ?? 0);
+		if ($id > 0 && $this->recordCollectionId($id) === null) {
+			$e->setId($id);
+		}
 		$e->setCollectionId($cid);
 		$e->setData(json_encode($data ?: new \stdClass(), JSON_UNESCAPED_UNICODE));
 		$e->setReading($this->readingOf($fieldsJson, $data));
@@ -2939,9 +2949,7 @@ class RegiBaseService {
 		if ((string)$c->getUserId() === $userId) {
 			$this->trashDataAttachments($userId, $this->attachmentFields((int)$c->getId()), $data, (string)$c->getFilesFolder());
 		}
-		$snap = ['collectionId' => (int)$c->getId(), 'data' => $data, 'sort' => (int)$r->getSort(), 'createdAt' => (string)$r->getCreatedAt()];
-		// Undoing this delete re-creates the record under a new id, so the version
-		// history under the old id would otherwise be orphaned for good.
+		$snap = ['id' => $id, 'collectionId' => (int)$c->getId(), 'data' => $data, 'sort' => (int)$r->getSort(), 'createdAt' => (string)$r->getCreatedAt()];
 		$this->versions->drop($id);
 		$this->records->delete($r);
 		return $snap;
@@ -3322,7 +3330,7 @@ class RegiBaseService {
 			foreach ($moveIds as $mid) {
 				try {
 					$r = $this->records->find($mid);
-					$movedBack[] = ['collectionId' => $sourceId, 'data' => json_decode($r->getData() ?: '{}', true) ?: [], 'sort' => (int)$r->getSort(), 'createdAt' => (string)$r->getCreatedAt()];
+					$movedBack[] = ['id' => (int)$mid, 'collectionId' => $sourceId, 'data' => json_decode($r->getData() ?: '{}', true) ?: [], 'sort' => (int)$r->getSort(), 'createdAt' => (string)$r->getCreatedAt()];
 					$this->versions->drop((int)$r->getId());
 					$this->records->delete($r);
 				} catch (DoesNotExistException $e) {

@@ -466,16 +466,16 @@ class SecretSweep {
 				$add(['after'], (int)$row['collection_id'], (int)($p['id'] ?? 0));
 				break;
 			case 'reinsert':
-				$add(['record', 'data'], (int)($p['record']['collectionId'] ?? 0), '');
+				$add(['record', 'data'], (int)($p['record']['collectionId'] ?? 0), (int)($p['record']['id'] ?? 0) ?: '');
 				break;
 			case 'reinsert_many':
 				foreach (($p['records'] ?? []) as $i => $r) {
-					$add(['records', $i, 'data'], (int)($r['collectionId'] ?? 0), '');
+					$add(['records', $i, 'data'], (int)($r['collectionId'] ?? 0), (int)($r['id'] ?? 0) ?: '');
 				}
 				break;
 			case 'undo_transfer':
 				foreach (($p['restore'] ?? []) as $i => $r) {
-					$add(['restore', $i, 'data'], (int)($r['collectionId'] ?? 0), '');
+					$add(['restore', $i, 'data'], (int)($r['collectionId'] ?? 0), (int)($r['id'] ?? 0) ?: '');
 				}
 				break;
 			case 'recreate_collection':

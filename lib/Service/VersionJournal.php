@@ -168,12 +168,15 @@ class VersionJournal {
 	/** A record has gone (it was kept by before() first). */
 	public function deleted(int $collectionId, int $recordId): void {
 		$vid = $this->versionFor($collectionId);
-		if ($vid === null) {
-			return;
+		if ($vid !== null) {
+			$this->markDeleted($vid, $recordId, true);
 		}
+	}
+
+	private function markDeleted(int $versionId, int $recordId, bool $deleted): void {
 		$qb = $this->db->getQueryBuilder();
-		$qb->update('regibase_version_items')->set('deleted', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT))
-			->where($qb->expr()->eq('version_id', $qb->createNamedParameter($vid, IQueryBuilder::PARAM_INT)))
+		$qb->update('regibase_version_items')->set('deleted', $qb->createNamedParameter($deleted ? 1 : 0, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('version_id', $qb->createNamedParameter($versionId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('record_id', $qb->createNamedParameter($recordId, IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 	}
@@ -181,7 +184,11 @@ class VersionJournal {
 	/** A record was added. Only counted once a version has begun (a change or a deletion). */
 	public function added(int $collectionId, int $recordId): void {
 		$vid = $this->versionFor($collectionId, false);
-		if ($vid === null || $this->itemExists($vid, $recordId)) {
+		if ($vid === null) {
+			return;
+		}
+		if ($this->itemExists($vid, $recordId)) {
+			$this->markDeleted($vid, $recordId, false);   // deleted in this version and put back by undo
 			return;
 		}
 		$this->addItem($vid, $recordId, 'new', null);
