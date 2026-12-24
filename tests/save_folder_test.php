@@ -91,4 +91,20 @@ attempt('held pictures', function (): void {
 	check('cleared there as well: it goes', at($w, $pb) === '');
 });
 
+attempt('a settings change refused for its secret key changes nothing', function (): void {
+	$w = files();
+	$a = coll($w, 'Memo');
+	[, $p] = add($w, $a, 'a');
+	$n = count($w->q('select id from oc_regibase_history'));
+	[$s] = $w->call('PATCH', "collections/$a", ['files_folder' => 'RegiBase/Other', 'secret' => true, 'secret_pin' => '12']);
+	check('refused', $s === 400, (string)$s);
+	check('no entry in the history, the folder where it was', count($w->q('select id from oc_regibase_history')) === $n && at($w, $p) === 'RegiBase/Memo', at($w, $p));
+	[$s] = $w->call('PATCH', "collections/$a", ['files_folder' => 'RegiBase/Other', 'secret' => true]);
+	check('secret without a key: the same', $s === 400 && at($w, $p) === 'RegiBase/Memo', $s . at($w, $p));
+	[$s] = $w->call('PATCH', "collections/$a", ['secret' => true, 'secret_pin' => '123456']);
+	check('with a key it is taken', $s === 200, (string)$s);
+	[$s, $c] = $w->call('PATCH', "collections/$a", ['secret' => true, 'name' => 'Memo 2']);
+	check('and kept by a later change', $s === 200 && $c['secret'] === true, json_encode([$s, $c['secret'] ?? null]));
+});
+
 finish();

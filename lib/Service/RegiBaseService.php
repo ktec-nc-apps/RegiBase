@@ -1157,6 +1157,15 @@ class RegiBaseService {
 		// change them; their record-level rights are enforced elsewhere.
 		$c = $this->findOwned($userId, $id); // owner only
 		$oldName = $c->getName();
+		// Refused before anything is written: the history had an entry, and Files a moved
+		// folder, for a change that was not made.
+		$pin = trim((string)($patch['secret_pin'] ?? ''));
+		if ($pin !== '' && !self::isValidSecretPin($pin)) {
+			throw new \InvalidArgumentException($this->l->t('The secret key must be exactly 6 digits.'));
+		}
+		if (!empty($patch['secret']) && $pin === '' && !$c->getSecretHash()) {
+			throw new \InvalidArgumentException($this->l->t('Set a 6-digit secret key to make this collection secret.'));
+		}
 		// Don't clutter the undo history with pure display-preference switches
 		// (view / sort). Only real settings changes are worth an undo entry.
 		if (array_diff(array_keys($patch), ['view', 'record_sort'])) {
@@ -1211,22 +1220,13 @@ class RegiBaseService {
 		}
 		// Secret collection. A new 6-digit key (secret_pin) sets/replaces the hash;
 		// the `secret` flag turns hiding on/off. Turning it off clears the hash.
-		if (array_key_exists('secret_pin', $patch)) {
-			$pin = trim((string)$patch['secret_pin']);
-			if ($pin !== '') {
-				if (!self::isValidSecretPin($pin)) {
-					throw new \InvalidArgumentException($this->l->t('The secret key must be exactly 6 digits.'));
-				}
-				$c->setSecretHash(password_hash($pin, PASSWORD_DEFAULT));
-				$c->setSecret(true);
-				$this->markSecretOpen((int)$c->getId());   // the owner just gave the key
-			}
+		if ($pin !== '') {
+			$c->setSecretHash(password_hash($pin, PASSWORD_DEFAULT));
+			$c->setSecret(true);
+			$this->markSecretOpen((int)$c->getId());   // the owner just gave the key
 		}
 		if (array_key_exists('secret', $patch)) {
 			if ($patch['secret']) {
-				if (!$c->getSecretHash()) {
-					throw new \InvalidArgumentException($this->l->t('Set a 6-digit secret key to make this collection secret.'));
-				}
 				$c->setSecret(true);
 				$this->markSecretOpen((int)$c->getId());
 			} else {
