@@ -789,7 +789,7 @@
             <input type="datetime-local" :step="f.type==='datetime_sec' ? 1 : 60" :value="dtIn(f, form[f.key])" @input="form[f.key] = dtOut(f, $event.target.value)" />
           </div>
           <div v-else class="control">
-            <input :type="inputType(f)" :step="inputType(f)==='number' ? 'any' : null" :class="{'secret-mask': f.secret && !reveal[f.key]}" v-model="form[f.key]" :placeholder="(f.secret && secretsMasked) ? t('(hidden — not shared)') : (f.placeholder||'')" :readonly="(f.secret && secretsMasked) || f.key==='kp_uuid'" :title="f.key==='kp_uuid' ? t('The ID of the entry in KeePass. It is set by the import and used to refresh the collection.') : null" :autocomplete="f.secret?'off':''" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" :maxlength="ruleMax(f)" />
+            <input :type="inputType(f)" :step="inputType(f)==='number' ? 'any' : null" :class="{'secret-mask': f.secret && !reveal[f.key]}" v-model="form[f.key]" :placeholder="(f.secret && secretsMasked) ? t('(hidden — not shared)') : (f.placeholder||'')" :readonly="(f.secret && secretsMasked) || f.key==='kp_uuid'" :title="f.key==='kp_uuid' ? t('The ID of the entry in KeePass. It is set by the import and used to refresh the collection.') : null" :autocomplete="f.secret?'off':''" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" :maxlength="ruleMax(f)" @input="longNum(f, $event.target.value)" />
             <button v-if="f.secret && !secretsMasked" type="button" class="icon-btn" @click.stop="openPwGen('record', f)" :title="t('Generate a password')">🎲</button>
             <button v-if="f.secret && !secretsMasked" type="button" class="icon-btn" @click="toggleReveal(f.key)">{{ reveal[f.key]?'🙈':'👁' }}</button>
           </div>
@@ -6722,6 +6722,11 @@
         // and won't offer to save/autofill credentials. Reveal toggles the mask class.
         if (f.secret) return 'text';
         return { number: 'number', date: 'date', month: 'month', email: 'email', url: 'url', tel: 'tel' }[f.type] || 'text';
+      },
+      // A number box hands v-model a JavaScript number, exact to 15 digits: the last ones of a
+      // longer number (an account) were changed without a word. That one stays the text typed.
+      longNum(f, v) {
+        if (this.inputType(f) === 'number' && String(v).replace(/^[-0.]+|\D/g, '').length > 15) this.form[f.key] = String(v);
       },
       fieldRule(f) {
         if (!RULE_TYPES.includes(f.type)) return null;

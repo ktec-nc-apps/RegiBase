@@ -896,7 +896,7 @@ const _hoisted_319 = {
   key: 10,
   class: "control"
 }
-const _hoisted_320 = ["type", "step", "onUpdate:modelValue", "placeholder", "readonly", "title", "autocomplete", "maxlength"]
+const _hoisted_320 = ["type", "step", "onUpdate:modelValue", "placeholder", "readonly", "title", "autocomplete", "maxlength", "onInput"]
 const _hoisted_321 = ["onClick", "title"]
 const _hoisted_322 = ["onClick"]
 const _hoisted_323 = {
@@ -3961,8 +3961,9 @@ return function render(_ctx, _cache) {
                                                   "data-lpignore": "true",
                                                   "data-bwignore": "",
                                                   "data-form-type": "other",
-                                                  maxlength: _ctx.ruleMax(f)
-                                                }, null, 10 /* CLASS, PROPS */, _hoisted_320), [
+                                                  maxlength: _ctx.ruleMax(f),
+                                                  onInput: $event => (_ctx.longNum(f, $event.target.value))
+                                                }, null, 42 /* CLASS, PROPS, NEED_HYDRATION */, _hoisted_320), [
                                                   [_vModelDynamic, _ctx.form[f.key]]
                                                 ]),
                                                 (f.secret && !_ctx.secretsMasked)
@@ -12756,6 +12757,11 @@ return function render(_ctx, _cache) {
         // and won't offer to save/autofill credentials. Reveal toggles the mask class.
         if (f.secret) return 'text';
         return { number: 'number', date: 'date', month: 'month', email: 'email', url: 'url', tel: 'tel' }[f.type] || 'text';
+      },
+      // A number box hands v-model a JavaScript number, exact to 15 digits: the last ones of a
+      // longer number (an account) were changed without a word. That one stays the text typed.
+      longNum(f, v) {
+        if (this.inputType(f) === 'number' && String(v).replace(/^[-0.]+|\D/g, '').length > 15) this.form[f.key] = String(v);
       },
       fieldRule(f) {
         if (!RULE_TYPES.includes(f.type)) return null;
