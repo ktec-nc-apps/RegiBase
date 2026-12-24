@@ -2,6 +2,26 @@
 
 All notable changes to RegiBase.
 
+## 0.26.3 — 2026-12-25
+
+Fixes from a review of the whole app: values that were lost or changed without a word. Please update. (アプリ全体の点検で見つかった、値が黙って消える・変わる不具合を直しました。更新してください。)
+
+### Fixed
+- Security fixes. (セキュリティの修正。)
+- When another record is opened while a password is still being decrypted or a file is still being uploaded, neither ends up in that other record. (パスワードの復号中やファイルのアップロード中に別のレコードを開いても、そちらのレコードに入らないようにしました。)
+- Changing the type of a secret field no longer empties it. When the server does not accept a change of the fields, the records stay as they were. (秘密の項目の種類を変えても、値が消えないようにしました。項目の変更をサーバーが受け付けなかったときは、レコードも元のまま残ります。)
+- Undo after a deletion: the steps before it can be undone too, no record comes back twice, and the dates of creation are kept. (削除を元に戻した後、その前の操作も続けて元に戻せます。レコードが二重に戻ることはなく、作成日時も残ります。)
+- Deleting a collection with its folder leaves the attachments of other collections in that folder alone. (コレクションをフォルダーごと削除しても、同じフォルダーを使うほかのコレクションの添付ファイルは残ります。)
+- CSV: values that begin with + or -, spaces around a password, long numbers and quotation marks are the same after exporting and importing again. (CSV で書き出して取り込み直しても、+ や - で始まる値、パスワードの前後の空白、桁数の多い数字、引用符が変わらないようにしました。)
+- Tables: months, decimals, links and people are passed on correctly in both directions. (Tables との受け渡しで、年月・小数・リンク・人の値が正しく渡るようにしました。)
+- KeePass and other password managers: passwords with quotation marks, entries with several fields of the same name, and entries without a title are taken over completely. (KeePass などからの取り込みと同期で、引用符を含むパスワード、同じ名前の項目が複数ある記録、題名のない記録を、正しく扱うようにしました。)
+- Adding a backup to the present data brings back records that differ only in their photo, and a backup larger than 64 MB can be restored. (バックアップを今のデータに追加するとき、写真だけが違うレコードもすべて戻ります。64 MB を超えるバックアップも復元できます。)
+- Number fields keep numbers of 16 digits and more as they are typed. (数値の項目に 16 桁以上の数字を入力しても、末尾の桁が変わらないようにしました。)
+- Replace: characters such as $& are put in as they are, and values stored as numbers are found too. ($& などの文字も、入力したとおりに置換します。数値として保存された値も置換の対象になります。)
+- The AI searches long texts to the end and does not write a shortened text back. One shared collection that is closed no longer stops the whole search. (AI は長い文章を最後まで検索し、途中で切れた文章を書き戻しません。閉じている共有コレクションが 1 つあっても、検索全体は止まりません。)
+- `occ` commands print every value exactly as it is stored. (`occ` コマンドは、値を保存されているとおりに出力します。)
+- Contacts: a birthday without a year is no longer imported as 1604. (連絡先の取り込みで、生年のない誕生日が 1604 年にならないようにしました。)
+
 ## 0.26.2 — 2026-12-23
 
 Fixes, among them for the master key and for undo. Please update. (マスターキーと「元に戻す」を含む、不具合の修正です。更新してください。)
