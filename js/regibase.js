@@ -7074,10 +7074,12 @@
         for (const r of this.records) {
           const d = r.data || {}; const nd = { ...d }; let hit = false;
           for (const f of fields) {
-            const v = d[f.key];
+            // a number typed into a number field is kept as one: searched and replaced all the same
+            const v = typeof d[f.key] === 'number' ? String(d[f.key]) : d[f.key];
             if (typeof v !== 'string' || v === '') continue;
             re.lastIndex = 0;
-            if (re.test(v)) { re.lastIndex = 0; nd[f.key] = v.replace(re, repl); hit = true; }
+            // "$&" and the like mean something only to a regular expression
+            if (re.test(v)) { re.lastIndex = 0; nd[f.key] = v.replace(re, this.searchRegex ? repl : () => repl); hit = true; }
           }
           if (hit) targets.push({ id: r.id, data: nd, _base: r.updated_at || '' });
         }
