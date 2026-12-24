@@ -81,6 +81,8 @@ class ContactsImport {
 			$extra[] = 'ADR: ' . self::formatAddress($a['value']);
 		}
 		$bday = trim(self::first($c, 'BDAY'));
+		// iOS and macOS write a birthday without a year as 1604 (Nextcloud's BirthdayService reads it so too)
+		$bday = (string)preg_replace('/^1604-?(\d{2})-?(\d{2}).*$/', '--$1-$2', $bday);
 		if (self::normalizeDate($bday) === '' && preg_match('/^--(\d{2})-?(\d{2})$/', $bday, $m)) {
 			$extra[] = 'BDAY: --' . $m[1] . '-' . $m[2];
 		}
@@ -95,7 +97,7 @@ class ContactsImport {
 			'phone' => $phone,
 			'email' => self::first($c, 'EMAIL'),
 			'address' => self::formatAddress(self::first($c, 'ADR')),
-			'birthday' => self::normalizeDate(self::first($c, 'BDAY')),
+			'birthday' => self::normalizeDate($bday),
 			'memo' => $memo,
 		];
 		return array_filter($data, static fn ($v) => $v !== '' && $v !== null);
