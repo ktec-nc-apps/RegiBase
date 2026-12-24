@@ -2224,7 +2224,7 @@ class RegiBaseService {
 		$this->restoreFields($nid, is_array($dump['fields'] ?? null) ? $dump['fields'] : []);
 		$recs = is_array($dump['records'] ?? null) ? $dump['records'] : [];
 		$data = array_map(fn ($r) => is_array($r['data'] ?? null) ? $r['data'] : [], $recs);
-		$newIds = $data ? $this->bulkInsertRecordsIds($nid, $data) : [];
+		$newIds = $data ? $this->bulkInsertRecordsIds($nid, $data, null, 'created_desc', array_values($recs)) : [];
 		// The collection comes back under a new id, and so do its records. The older changes
 		// still waiting to be undone name the old ids: they are pointed at the new ones, so
 		// undoing them goes on in the collection brought back (owner, 2026-11-06). A deletion
@@ -3129,7 +3129,7 @@ class RegiBaseService {
 	}
 
 	/** Like bulkInsertRecords() but returns the ids of the inserted records (for undo). */
-	private function bulkInsertRecordsIds(int $collectionId, array $dataArray, ?string $place = null, string $listOrder = 'created_desc'): array {
+	private function bulkInsertRecordsIds(int $collectionId, array $dataArray, ?string $place = null, string $listOrder = 'created_desc', array $was = []): array {
 		$fieldsJson = array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($collectionId));
 		$ts = $this->now();
 		$sort = $this->records->maxSort($collectionId);
@@ -3149,7 +3149,7 @@ class RegiBaseService {
 			}
 		}
 		$ids = [];
-		foreach ($dataArray as $data) {
+		foreach (array_values($dataArray) as $i => $data) {
 			$data = is_array($data) ? $data : [];
 			$e = new RecordEntity();
 			$e->setCollectionId($collectionId);
@@ -3157,6 +3157,14 @@ class RegiBaseService {
 			$e->setReading($this->readingOf($fieldsJson, $data));
 			if ($next !== null) { $e->setSort($next[0]); $next[0] += $next[1]; } else { $e->setSort(++$sort); }
 			$e->setCreatedAt($ts);
+			// a record brought back ($was) stands where it stood and keeps the day it was made: the
+			// older changes still to be undone put records back by these numbers
+			if (isset($was[$i]['sort'])) {
+				$e->setSort((int)$was[$i]['sort']);
+			}
+			if (($was[$i]['createdAt'] ?? '') !== '') {
+				$e->setCreatedAt((string)$was[$i]['createdAt']);
+			}
 			$e->setUpdatedAt($ts);
 			$e = $this->records->insert($e);
 			$ids[] = (int)$e->getId();
