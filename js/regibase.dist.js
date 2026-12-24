@@ -11907,6 +11907,14 @@ return function render(_ctx, _cache) {
             // type change: keep compatible values, clean up the rest
             if (of.type !== nf.type) {
               const from = of.type, to = nf.type;
+              // A field that stays secret: what the value says is looked at, not its ciphertext, which
+              // is no date and no number and was cleared for it. One that cannot be opened stays.
+              let sealKey = null;
+              if (rbcrypto.isEnc(v) && !ATT.includes(from) && !ATT.includes(to)) {
+                sealKey = await this.keyFor(this.current);
+                try { v = sealKey ? await rbcrypto.decrypt(sealKey, v) : null; } catch (e) { v = null; }
+                if (v === null) continue;
+              }
               if (ATT.includes(from) && !ATT.includes(to)) { delete data[nf.key]; dirty = true; counts.attCleared++; }
               else if (!ATT.includes(from) && ATT.includes(to)) { delete data[nf.key]; dirty = true; counts.toAtt++; }
               else if (to === 'date') { if (isDate(v)) { /* ok */ } else if (isDT(v)) { data[nf.key] = String(v).slice(0, 10); dirty = true; } else { delete data[nf.key]; dirty = true; counts.dateCleared++; } }
@@ -11921,13 +11929,15 @@ return function render(_ctx, _cache) {
                 else { d = to === 'datetime' ? d.slice(0, 16) : d; if (d !== t) { data[nf.key] = d; dirty = true; } }
               }
               else if (to === 'number') { if (!isNum(v)) { delete data[nf.key]; dirty = true; counts.numCleared++; } }
-              else if (CHOICE_TYPES.includes(to)) { const opts = selOpt[nf.key] || []; const parts = (to === 'checkbox') ? String(v).split(', ').map((s) => s.trim()).filter(Boolean) : [v]; for (const p of parts) { if (!opts.includes(p)) (selectExtra[nf.key] = selectExtra[nf.key] || new Set()).add(p); } }
+              else if (CHOICE_TYPES.includes(to)) { const opts = selOpt[nf.key] || []; const parts = (to === 'checkbox') ? String(v).split(', ').map((s) => s.trim()).filter(Boolean) : [v]; for (const p of parts) { if (!sealKey && !opts.includes(p)) (selectExtra[nf.key] = selectExtra[nf.key] || new Set()).add(p); } }
+              if (sealKey && data[nf.key] != null && !rbcrypto.isEnc(data[nf.key])) data[nf.key] = await rbcrypto.encrypt(sealKey, data[nf.key]);
             }
           }
           if (dirty) changed.push({ id: r.id, data, was: r.data, base: r.updated_at || '' });
         }
         if (needUnlock) { alert(T('Turning off Secret requires unlocking encryption first. Unlock it in Settings and try again.')); return; }
-        // keep out-of-range values by adding them to the choices — never silently drop
+        // keep out-of-range values by adding them to the choices — never silently drop (an encrypted
+        // one is kept as it is: the choices are not encrypted)
         for (const nf of newFields) { if (CHOICE_TYPES.includes(nf.type) && selectExtra[nf.key]) { const add = [...selectExtra[nf.key]]; nf.options = [...(nf.options || []), ...add]; counts.selectAdded += add.length; } }
         // Split effects into data-destroying vs. safe. Anything that deletes a file
         // or clears/removes a value is DESTRUCTIVE and must pass a stricter, gated

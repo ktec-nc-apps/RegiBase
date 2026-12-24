@@ -71,6 +71,37 @@ const d = (await a.raw('POST', 'collections', { name: 'D', fields: F })).body.id
 await go(a, d); await a.save(null, { t: 'five', p: 'x', n: 'note-was-open' }); await a.save(rec(a, 'five'), { n: 'note-now' }); await go(a, d);
 a.vm.openSchemaEditor(); a.vm.schemaFields.find((f) => f.key === 'n').secret = true; await a.vm.saveSchema();
 check('what it held is nowhere in plain text', !/note-was-open|note-now/.test(await text()) && await a.vm.secretPlain(rec(a, 'five').data.n) === 'note-now', a.said.at(-1));
+
+console.log('== a number field made secret');
+const G = [F[0], { key: 'pin', label: 'PIN', type: 'number' }];
+const g = (await a.raw('POST', 'collections', { name: 'G', fields: G })).body.id;
+await go(a, g); await a.save(null, { t: 'six', pin: 48151 }); await a.save(rec(a, 'six'), { pin: 62342 });   // a number box gives numbers
+a.vm.openSchemaEditor(); a.vm.schemaFields.find((f) => f.key === 'pin').secret = true; await a.vm.saveSchema();
+check('its numbers are nowhere in plain text', !/48151|62342/.test(await text()) && await a.vm.secretPlain(rec(a, 'six').data.pin) === '62342', a.said.at(-1));
+
+console.log('== the type of a secret field changed');
+const H = [F[0], { key: 'due', label: 'Due', type: 'text', secret: true }, { key: 'kind', label: 'Kind', type: 'text', secret: true }, { key: 'at', label: 'At', type: 'datetime', secret: true }];
+const h = (await a.raw('POST', 'collections', { name: 'H', fields: H })).body.id;
+await go(a, h); await a.save(null, { t: 'seven', due: '2027-05', kind: 'red', at: '2027-05-06 07:08' }); await a.save(null, { t: 'eight', due: 'soon', kind: 'blue', at: '2028-01-02 03:04' });
+a.vm.openSchemaEditor();
+for (const [k, type] of [['due', 'month'], ['kind', 'select'], ['at', 'date']]) a.vm.schemaFields.find((f) => f.key === k).type = type;
+await a.vm.saveSchema();
+check('only the value that does not fit is asked about', a.vm.schemaPlan && a.vm.schemaPlan.destructive.length === 1 && /1 value/.test(a.vm.schemaPlan.destructive[0]), JSON.stringify(a.vm.schemaPlan && a.vm.schemaPlan.destructive));
+if (a.vm.schemaPlan) { a.vm.schemaAck = true; await a.vm.confirmSchemaMigrate(); }
+const open = async (t) => { const d0 = rec(a, t).data; return JSON.stringify([await a.vm.secretPlain(d0.due), await a.vm.secretPlain(d0.kind), await a.vm.secretPlain(d0.at)]); };
+check('the values are kept, and still encrypted', await open('seven') === '["2027-05","red","2027-05-06"]' && await open('eight') === '["","blue","2028-01-02"]' && ['due', 'kind', 'at'].every((k) => /^rbenc1:/.test(rec(a, 'seven').data[k])), await open('seven') + await open('eight'));
+check('no secret value, encrypted or not, is among the choices', !/rbenc1|red|blue/.test(JSON.stringify(a.vm.current.fields.map((f) => f.options))), JSON.stringify(a.vm.current.fields.map((f) => f.options)));
+
+console.log('== numbers in a secret field from before there was a key');
+await a.removeKey('password-2');
+const k2 = (await a.raw('POST', 'collections', { name: 'K', fields: G })).body.id;
+await go(a, k2); await a.save(null, { t: 'nine', pin: 77123 });
+a.vm.openSchemaEditor(); a.vm.schemaFields.find((f) => f.key === 'pin').secret = true; await a.vm.saveSchema();
+check('(plain without a key)', /77123/.test(await text()));
+await a.setKey('password-3'); await go(a, k2);
+check('are encrypted when one is set', !/77123/.test(await text()) && await a.vm.secretPlain(rec(a, 'nine').data.pin) === '77123', a.vm.encForm.err);
+await a.removeKey('password-3'); await go(a, k2);
+check('and come back when it is removed', String(rec(a, 'nine').data.pin) === '77123', rec(a, 'nine').data.pin);
 srv.stop();
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASS');
 process.exit(bad ? 1 : 0);
