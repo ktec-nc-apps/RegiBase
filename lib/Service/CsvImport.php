@@ -25,11 +25,14 @@ class CsvImport {
 	public static function detectDelimiter(string $text): string {
 		$counts = [',' => 0, ';' => 0, "\t" => 0];
 		$inQuotes = false;
+		$start = true;   // nothing of the field yet: only here does a " open a quoted one (see parse())
 		$n = strlen($text);
-		for ($i = 0; $i < $n; $i++) {
+		for ($i = str_starts_with($text, "\xEF\xBB\xBF") ? 3 : 0; $i < $n; $i++) {
 			$c = $text[$i];
+			$was = $start;
+			$start = $was ? $c === ' ' || isset($counts[$c]) : !$inQuotes && isset($counts[$c]);
 			if ($c === '"') {
-				$inQuotes = !$inQuotes;
+				$inQuotes = !$inQuotes && $was;
 			} elseif (!$inQuotes && ($c === "\n" || $c === "\r")) {
 				break;
 			} elseif (!$inQuotes && isset($counts[$c])) {
@@ -43,17 +46,34 @@ class CsvImport {
 
 	/** RFC4180-ish CSV parser (quotes, escaped "", CRLF, newlines in quotes). */
 	public static function parseCsv(string $text, ?string $delim = null): array {
+		return self::parse($text, $delim, false);
+	}
+
+	/**
+	 * A " opens a quoted cell at its beginning only: one in the middle (5" disk) is a character
+	 * like any other, and used to swallow everything up to the next one. A line ends at CR, LF
+	 * or both (Excel for Mac can write CR alone).
+	 *
+	 * @param bool $trim take the spaces off around a cell; what is in quotes is meant as it is
+	 */
+	private static function parse(string $text, ?string $delim, bool $trim): array {
 		$delim ??= self::detectDelimiter($text);
 		$rows = [];
 		$field = '';
 		$row = [];
 		$inQuotes = false;
+		$quoted = false;   // this cell was in quotes
 		$i = 0;
 		$n = strlen($text);
 		// strip UTF-8 BOM
 		if ($n >= 3 && substr($text, 0, 3) === "\xEF\xBB\xBF") {
 			$i = 3;
 		}
+		$end = static function () use (&$row, &$field, &$quoted, $trim): void {
+			$row[] = $trim && !$quoted ? trim($field) : $field;
+			$field = '';
+			$quoted = false;
+		};
 		while ($i < $n) {
 			$c = $text[$i];
 			if ($inQuotes) {
@@ -63,14 +83,65 @@ class CsvImport {
 				}
 				$field .= $c; $i++; continue;
 			}
-			if ($c === '"') { $inQuotes = true; $i++; continue; }
-			if ($c === $delim) { $row[] = $field; $field = ''; $i++; continue; }
-			if ($c === "\r") { $i++; continue; }
-			if ($c === "\n") { $row[] = $field; $rows[] = $row; $row = []; $field = ''; $i++; continue; }
+			if ($c === '"' && !$quoted && trim($field) === '') { $inQuotes = $quoted = true; $field = ''; $i++; continue; }
+			if ($c === $delim) { $end(); $i++; continue; }
+			if ($c === "\r" || $c === "\n") {
+				$end(); $rows[] = $row; $row = [];
+				$i += $c === "\r" && $i + 1 < $n && $text[$i + 1] === "\n" ? 2 : 1;
+				continue;
+			}
+			if ($quoted && ($c === ' ' || $c === "\t")) { $i++; continue; }   // between the closing " and the separator
 			$field .= $c; $i++;
 		}
-		if ($field !== '' || count($row) > 0) { $row[] = $field; $rows[] = $row; }
+		if ($field !== '' || $quoted || count($row) > 0) { $end(); $rows[] = $row; }
 		return $rows;
+	}
+
+	/** Begins a formula in a spreadsheet, once the apostrophes put before it are off. */
+	private const FORMULA = "/^'*[=+\\-@\\t\\r]/";
+
+	/**
+	 * A cell for our own CSV. One beginning with = + - @ or a tab / CR is taken for a formula by
+	 * Excel and LibreOffice (=HYPERLINK(...), =cmd|...), so it is written as text behind an
+	 * apostrophe, as the spreadsheets themselves do. A plain number such as -5 is left alone: it
+	 * cannot be a formula, and the apostrophe would make it text (review). unescape() takes the
+	 * apostrophe off again; so that it can, a value that has one there itself gets another.
+	 */
+	public static function cell(string $s): string {
+		if (preg_match(self::FORMULA, $s) && !preg_match('/^[+-]?\d+([.,]\d+)?$/', $s)) {
+			$s = "'" . $s;
+		}
+		if (preg_match('/["\r\n,;\t]|^\s|\s$/', $s)) {
+			$s = '"' . str_replace('"', '""', $s) . '"';
+		}
+		return $s;
+	}
+
+	/**
+	 * The apostrophes cell() put before a possible formula come off: a phone number (+81...) or a
+	 * password (-x...) came back from an exported file with one it never had. Only in a file where
+	 * every such cell has one; another program's file has them because they belong there.
+	 */
+	private static function unescape(array $rows): array {
+		$found = false;
+		foreach ($rows as $r) {
+			foreach ($r as $c) {
+				if (preg_match(self::FORMULA, $c)) {
+					if ($c[0] === "'") {
+						$found = true;
+					} elseif (!preg_match('/^[+-]?[\d.,]+%?$/', $c)) {
+						return $rows;
+					}
+				}
+			}
+		}
+		return !$found ? $rows : array_map(static fn (array $r): array => array_map(
+			static fn (string $c): string => $c !== '' && $c[0] === "'" && preg_match(self::FORMULA, $c) ? substr($c, 1) : $c, $r), $rows);
+	}
+
+	/** The rows of a file to import: as parsed, spaces around the cells off, the empty ones left out. */
+	private static function rows(string $csv): array {
+		return self::unescape(self::nonEmptyRows(self::parse($csv, null, true)));
 	}
 
 	private static function nonEmptyRows(array $rows): array {
@@ -147,7 +218,7 @@ class CsvImport {
 	}
 
 	public static function analyze(string $csv, \OCP\IL10N $l): array {
-		$rows = self::nonEmptyRows(self::parseCsv($csv));
+		$rows = self::rows($csv);
 		if (count($rows) === 0) {
 			throw new \RuntimeException('The CSV is empty');
 		}
@@ -206,7 +277,7 @@ class CsvImport {
 	 * @return array{fields: array, records: array}
 	 */
 	public static function buildRecords(string $csv, array $columns): array {
-		$rows = self::nonEmptyRows(self::parseCsv($csv));
+		$rows = self::rows($csv);
 		$dataRows = array_slice($rows, 1);
 		$columns = self::uniqueKeys(array_values($columns));
 		$fields = [];
@@ -223,7 +294,7 @@ class CsvImport {
 		foreach ($dataRows as $r) {
 			$data = [];
 			foreach ($columns as $c) {
-				$v = isset($r[$c['index']]) ? trim($r[$c['index']]) : '';
+				$v = $r[$c['index']] ?? '';
 				if ($v !== '') { $data[$c['key']] = $v; }
 			}
 			$records[] = $data;

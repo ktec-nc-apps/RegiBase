@@ -3428,19 +3428,9 @@ class RegiBaseService {
 		return $name !== '' ? mb_substr($name, 0, 120) : 'collection';
 	}
 
-	private function csvCell($v): string {
-		$s = (string)$v;
-		// A cell beginning with = + - @ or a tab / CR is taken for a formula by Excel and
-		// LibreOffice (=HYPERLINK(...), =cmd|...), so it is written as text behind an
-		// apostrophe, as the spreadsheets themselves do. A plain number such as -5 is left
-		// alone: it cannot be a formula, and the apostrophe would make it text (review).
-		if ($s !== '' && str_contains("=+-@\t\r", $s[0]) && !preg_match('/^[+-]?\d+([.,]\d+)?$/', $s)) {
-			$s = "'" . $s;
-		}
-		if (preg_match('/["\r\n,]/', $s)) {
-			$s = '"' . str_replace('"', '""', $s) . '"';
-		}
-		return $s;
+	/** A stored value as text: a number with all its digits (a cast to string keeps 14), a list as the page joins it. */
+	private static function text($v): string {
+		return is_float($v) ? (string)json_encode($v) : (is_array($v) ? implode(', ', array_filter($v, 'is_scalar')) : (string)$v);
 	}
 
 	/**
@@ -3492,11 +3482,11 @@ class RegiBaseService {
 
 		// CSV: header row of field labels, then one row per record.
 		$lines = [];
-		$lines[] = implode(',', array_map(fn ($f) => $this->csvCell($f['label']), $fields));
+		$lines[] = implode(',', array_map(fn ($f) => CsvImport::cell((string)$f['label']), $fields));
 		foreach ($rows as $r) {
 			$cells = [];
 			foreach ($fields as $f) {
-				$cells[] = $this->csvCell($r['data'][$f['key']] ?? '');
+				$cells[] = CsvImport::cell(self::text($r['data'][$f['key']] ?? ''));
 			}
 			$lines[] = implode(',', $cells);
 		}
