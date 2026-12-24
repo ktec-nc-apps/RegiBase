@@ -34,7 +34,7 @@ class Collections extends Base {
 			$table->addRow([
 				$c->getId(),
 				$c->getUserId(),
-				$c->getIcon() . ' ' . $c->getName(),
+				self::cell($c->getIcon() . ' ' . $c->getName()),
 				$this->records->countForCollection((int)$c->getId()),
 				$c->getView(),
 			]);

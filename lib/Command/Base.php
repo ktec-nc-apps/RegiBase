@@ -12,6 +12,7 @@ use OCA\RegiBase\Db\RecordMapper;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IConfig;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -206,6 +207,11 @@ abstract class Base extends Command {
 		$ct = substr($blob, 0, -16);
 		$plain = openssl_decrypt($ct, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
 		return $plain === false ? null : $plain;
+	}
+
+	/** A stored value for a table or a line of text: "<...>" and a backslash in it are characters, not the console's own markup. */
+	protected static function cell(mixed $v): string {
+		return OutputFormatter::escape((string)$v);
 	}
 
 	/** The record's title, taken from the is_title field (decrypted if possible). */

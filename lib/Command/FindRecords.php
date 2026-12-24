@@ -59,9 +59,9 @@ class FindRecords extends Base {
 				if ($val !== null && $val !== '' && $match($val)) {
 					$table->addRow([
 						$r->getId(),
-						$this->titleOf($fieldsByKey, $data, $key),
-						$f->getLabel(),
-						$val,
+						self::cell($this->titleOf($fieldsByKey, $data, $key)),
+						self::cell($f->getLabel()),
+						self::cell($val),
 					]);
 					$hits++;
 					break; // one row per record

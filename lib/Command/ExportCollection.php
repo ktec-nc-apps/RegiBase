@@ -28,17 +28,17 @@ class ExportCollection extends Base {
 
 		if ($format === 'csv') {
 			$fh = fopen('php://temp', 'r+');
-			fputcsv($fh, array_map(fn ($f) => $f->getLabel(), $fields));
+			fputcsv($fh, array_map(fn ($f) => $f->getLabel(), $fields), escape: '');
 			foreach ($recs as $r) {
 				$data = json_decode($r->getData() ?: '{}', true) ?: [];
 				$row = [];
 				foreach ($fields as $f) {
 					$row[] = $this->reveal($key, $data[$f->getFieldKey()] ?? '', (bool)$f->getSecret()) ?? '';
 				}
-				fputcsv($fh, $row);
+				fputcsv($fh, $row, escape: '');
 			}
 			rewind($fh);
-			$output->write(stream_get_contents($fh));
+			$output->write(stream_get_contents($fh), false, OutputInterface::OUTPUT_RAW);
 			fclose($fh);
 			return 0;
 		}
@@ -76,7 +76,7 @@ class ExportCollection extends Base {
 				'updated_at' => $r->getUpdatedAt(),
 			];
 		}
-		$output->writeln(json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+		$output->writeln(json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), OutputInterface::OUTPUT_RAW);
 		return 0;
 	}
 }

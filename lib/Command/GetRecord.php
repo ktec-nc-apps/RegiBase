@@ -48,7 +48,7 @@ class GetRecord extends Base {
 		if (is_string($only) && $only !== '') {
 			foreach ($fields as $f) {
 				if ($f->getFieldKey() === $only || $f->getLabel() === $only) {
-					$output->write($this->reveal($key, $data[$f->getFieldKey()] ?? '', (bool)$f->getSecret()) ?? '');
+					$output->write($this->reveal($key, $data[$f->getFieldKey()] ?? '', (bool)$f->getSecret()) ?? '', false, OutputInterface::OUTPUT_RAW);
 					return 0;
 				}
 			}
@@ -72,16 +72,16 @@ class GetRecord extends Base {
 				'fields' => $rows,
 				'created_at' => $rec->getCreatedAt(),
 				'updated_at' => $rec->getUpdatedAt(),
-			], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+			], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), OutputInterface::OUTPUT_RAW);
 			return 0;
 		}
 
-		$output->writeln(sprintf('<info>%s %s</info> — record #%d', $c->getIcon(), $c->getName(), $rec->getId()));
+		$output->writeln(sprintf('<info>%s %s</info> — record #%d', self::cell($c->getIcon()), self::cell($c->getName()), $rec->getId()));
 		$table = new Table($output);
 		$table->setHeaders(['Field', 'Value']);
 		foreach ($rows as $r) {
 			$label = $r['label'] . ($r['secret'] ? ' 🔒' : '');
-			$table->addRow([$label, $r['value']]);
+			$table->addRow([self::cell($label), self::cell($r['value'])]);
 		}
 		$table->render();
 		return 0;

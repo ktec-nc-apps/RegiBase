@@ -29,7 +29,7 @@ class Records extends Base {
 
 		$recs = $this->records->findForCollection((int)$c->getId());
 		$output->writeln(sprintf('<info>%s %s</info> (#%d, %s) — %d record(s)',
-			$c->getIcon(), $c->getName(), $c->getId(), $c->getUserId(), count($recs)));
+			self::cell($c->getIcon()), self::cell($c->getName()), $c->getId(), $c->getUserId(), count($recs)));
 
 		if (count($recs) === 0) {
 			return 0;
@@ -41,7 +41,7 @@ class Records extends Base {
 			$data = json_decode($r->getData() ?: '{}', true) ?: [];
 			$table->addRow([
 				$r->getId(),
-				$this->titleOf($fieldsByKey, $data, $key),
+				self::cell($this->titleOf($fieldsByKey, $data, $key)),
 				$r->getUpdatedAt(),
 			]);
 		}
