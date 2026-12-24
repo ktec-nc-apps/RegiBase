@@ -54,15 +54,29 @@ class TablesBridge {
 			$out[] = [
 				'id' => $id,
 				'title' => (string)$t->getTitle(),
-				'emoji' => method_exists($t, 'getEmoji') ? $t->getEmoji() : null,
+				'emoji' => self::read($t, 'getEmoji') ?: null,
 				'columns' => $cols,
 			];
 		}
 		return $out;
 	}
 
+	/** A value of a table or column. Their getters are magic: method_exists() says no to every one of them. */
+	private static function read(object $entity, string $getter): string {
+		try {
+			return (string)$entity->$getter();
+		} catch (\BadFunctionCallException) {
+			return ''; // not in this version of Tables
+		}
+	}
+
 	private static function subtype($col): string {
-		return method_exists($col, 'getSubtype') ? (string)$col->getSubtype() : '';
+		return self::read($col, 'getSubtype');
+	}
+
+	/** Whether a selection column takes several choices (they are kept as a list of option ids). */
+	private static function several(string $subtype): bool {
+		return $subtype === 'selection-multi' || $subtype === 'multi';
 	}
 
 	/** Slug a column title into a stable RegiBase field key. */
@@ -106,14 +120,14 @@ class TablesBridge {
 				}
 				break;
 			case 'selection':
-				if ($sub === '' || $sub === 'default') {
+				if ($sub === '' || $sub === 'default' || self::several($sub)) {
 					$opts = [];
 					foreach ($col->getSelectionOptionsArray() as $o) {
 						if (isset($o['label'])) {
 							$opts[] = (string)$o['label'];
 						}
 					}
-					$f['type'] = 'select';
+					$f['type'] = self::several($sub) ? 'checkbox' : 'select';
 					$f['options'] = $opts;
 				} else {
 					$f['type'] = 'text';
@@ -144,7 +158,7 @@ class TablesBridge {
 		if (is_float($value)) {
 			return (string)json_encode($value);   // all its digits: a cast to string keeps 14
 		}
-		if ($type === 'selection' && ($sub === '' || $sub === 'default')) {
+		if ($type === 'selection' && ($sub === '' || $sub === 'default' || self::several($sub))) {
 			$ids = is_array($value) ? $value : (is_string($value) && str_starts_with($value, '[') ? (json_decode($value, true) ?: [$value]) : [$value]);
 			$labels = [];
 			foreach ((array)$ids as $id) {
@@ -215,7 +229,7 @@ class TablesBridge {
 			$records[] = $data;
 		}
 
-		$emoji = method_exists($table, 'getEmoji') ? (string)$table->getEmoji() : '';
+		$emoji = self::read($table, 'getEmoji');
 		return [
 			'name' => (string)$table->getTitle(),
 			'icon' => $emoji !== '' ? $emoji : '📊',

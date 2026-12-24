@@ -17,9 +17,15 @@ namespace OCA\Tables\Service {
 		public function __construct(public int $id, public object $d, public array $opts = []) {}
 		public function getId() { return $this->id; }
 		public function getTitle() { return $this->d->title; }
-		public function getEmoji() { return ''; }
 		public function getType() { return $this->d->type; }
-		public function getSubtype() { return $this->d->subtype; }
+		// Tables has these two through Entity::__call only, where method_exists() says no
+		public function __call(string $m, array $a) {
+			return match ($m) {
+				'getSubtype' => $this->d->subtype,
+				'getEmoji' => $this->d->emoji ?? '',
+				default => throw new \BadFunctionCallException($m . ' does not exist'),
+			};
+		}
 		public function getSelectionOptionsArray() { return $this->opts; }
 		public function getData() { return $this->d->cells; }
 	}
@@ -120,6 +126,27 @@ namespace {
 		check('the address of a link, for the URL field it goes into', $rows[0]['Site'] === 'https://example.org/a?b=1', $rows[0]['Site']);
 		check('the names of people and groups', $rows[0]['Who'] === 'Bob B., Staff', $rows[0]['Who']);
 		check('all digits of a number', $rows[0]['Sum'] === '123456789.123456', $rows[0]['Sum']);
+	});
+
+	attempt('every kind of column', function (): void {
+		$opts = [['id' => 0, 'label' => '社内'], ['id' => 1, 'label' => 'late']];
+		T\ColumnService::$cols = [
+			new T\Thing(1, new Column(title: 'Day', type: 'datetime', subtype: 'date')),
+			new T\Thing(2, new Column(title: 'At', type: 'datetime')),
+			new T\Thing(3, new Column(title: 'Time', type: 'datetime', subtype: 'time')),
+			new T\Thing(4, new Column(title: 'Long', type: 'text', subtype: 'rich')),
+			new T\Thing(5, new Column(title: 'One', type: 'selection'), $opts),
+			new T\Thing(6, new Column(title: 'Several', type: 'selection', subtype: 'multi'), $opts),
+			new T\Thing(7, new Column(title: 'Check', type: 'selection', subtype: 'check')),
+		];
+		T\RowService::$rows = [new T\Thing(1, (object)['cells' => array_map(static fn ($i, $v) => ['columnId' => $i, 'value' => $v], range(1, 7),
+			['2026-12-25', '2026-12-25 09:30', '09:30', "a\nb", 1, [0, 1], 'true'])])];
+		$b = new TablesBridge();
+		[$rows, $types] = back($b);
+		check('the kind of each field', $types === ['Day' => 'date', 'At' => 'datetime', 'Time' => 'text', 'Long' => 'textarea', 'One' => 'select', 'Several' => 'checkbox', 'Check' => 'text'], json_encode($types));
+		check('the values, choices by their names', $rows[0] === ['Day' => '2026-12-25', 'At' => '2026-12-25 09:30', 'Time' => '09:30', 'Long' => "a\nb", 'One' => 'late', 'Several' => '社内, late', 'Check' => 'true'], json_encode($rows[0], JSON_UNESCAPED_UNICODE));
+		$f = array_column($b->buildImport('alice', 1)['fields'], 'options', 'label');
+		check('a field of several choices has them to choose from', ($f['Several'] ?? null) === ['社内', 'late'] && ($f['One'] ?? null) === ['社内', 'late'], json_encode($f, JSON_UNESCAPED_UNICODE));
 	});
 	finish();
 }
