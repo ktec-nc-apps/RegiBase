@@ -132,6 +132,18 @@ class TablesBridge {
 		}
 		$type = (string)$col->getType();
 		$sub = self::subtype($col);
+		if ($type === 'text' && $sub === 'link') {
+			// stored as {"title", "value": the address, "providerId"}; a URL field holds the address
+			$link = is_array($value) ? $value : json_decode((string)$value, true);
+			return is_array($link) ? (string)($link['value'] ?? $link['resourceUrl'] ?? '') : (string)$value;
+		}
+		if ($type === 'usergroup' && is_array($value)) {
+			// a list of {"id", "type", "displayName"}
+			return implode(', ', array_map(static fn ($v) => is_array($v) ? (string)($v['displayName'] ?? $v['id'] ?? '') : (string)$v, isset($value['id']) ? [$value] : $value));
+		}
+		if (is_float($value)) {
+			return (string)json_encode($value);   // all its digits: a cast to string keeps 14
+		}
 		if ($type === 'selection' && ($sub === '' || $sub === 'default')) {
 			$ids = is_array($value) ? $value : (is_string($value) && str_starts_with($value, '[') ? (json_decode($value, true) ?: [$value]) : [$value]);
 			$labels = [];
@@ -235,10 +247,18 @@ class TablesBridge {
 				continue;
 			}
 			$key = (string)$f['key'];
-			$dto = $this->columnDtoFor($f);
+			$values = [];
+			foreach ($records as $rec) {
+				$v = $rec['data'][$key] ?? $rec[$key] ?? null;
+				if ($v !== null && $v !== '') {
+					$values[] = $v;
+				}
+			}
+			[$type, $decimals] = self::columnTypeFor((string)($f['type'] ?? 'text'), $values);
+			$dto = $this->columnDtoFor(['type' => $type] + $f, $decimals);
 			$col = $this->columnService()->create($userId, $tableId, null, $dto);
 			$colIdByKey[$key] = (int)$col->getId();
-			$typeByKey[$key] = (string)($f['type'] ?? 'text');
+			$typeByKey[$key] = $type;
 		}
 
 		$exported = 0;
@@ -262,17 +282,46 @@ class TablesBridge {
 		return ['tableId' => $tableId, 'exported' => $exported, 'skippedFields' => $skipped];
 	}
 
-	private function columnDtoFor(array $f) {
+	/**
+	 * The type a field gets in Tables: its own when Tables keeps every value of it, else text.
+	 * Tables drops a value that does not fit its column without a word (a month in a date
+	 * column, "about 5" in a number column) and shows a number with the decimals of the column.
+	 * @return array{0: string, 1: int} type, decimals of a number column
+	 */
+	private static function columnTypeFor(string $type, array $values): array {
+		$decimals = 0;
+		foreach ($type === 'month' ? [] : $values as $v) {
+			$v = is_float($v) ? (string)json_encode($v) : (is_scalar($v) ? (string)$v : '');
+			switch ($type) {
+				case 'number':
+					// kept as a floating point number: exact to 15 digits, without leading zeros
+					if (!preg_match('/^-?(?:0|[1-9]\d*)(?:\.(\d+))?$/', $v, $m) || strlen(ltrim(preg_replace('/\D/', '', $v), '0')) > 15) {
+						return ['text', 0];
+					}
+					$decimals = max($decimals, strlen($m[1] ?? ''));
+					break;
+				case 'date':
+				case 'datetime':
+				case 'datetime_sec':
+					$time = $type === 'date' ? '' : ' ([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?';
+					if (!preg_match('/^(\d{4})-(\d\d)-(\d\d)' . $time . '$/', $v, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+						return ['text', 0];
+					}
+			}
+		}
+		return [$type === 'month' ? 'text' : $type, $decimals];
+	}
+
+	private function columnDtoFor(array $f, int $decimals = 0) {
 		$title = (string)($f['label'] ?? $f['key'] ?? 'Column');
 		$type = (string)($f['type'] ?? 'text');
 		$dtoClass = \OCA\Tables\Dto\Column::class;
 		switch ($type) {
 			case 'number':
-				return new $dtoClass(title: $title, type: 'number', numberDecimals: 0);
+				return new $dtoClass(title: $title, type: 'number', numberDecimals: $decimals);
 			case 'textarea':
 				return new $dtoClass(title: $title, type: 'text', subtype: 'long');
 			case 'date':
-			case 'month':
 				return new $dtoClass(title: $title, type: 'datetime', subtype: 'date');
 			case 'datetime':
 			case 'datetime_sec':
@@ -293,12 +342,12 @@ class TablesBridge {
 		if ($type === 'number') {
 			return is_numeric($value) ? (float)$value : (string)$value;
 		}
-		if ($type === 'date' || $type === 'month') {
+		if ($type === 'date') {
 			return substr((string)$value, 0, 10);
 		}
 		if ($type === 'datetime' || $type === 'datetime_sec') {
 			return substr((string)$value, 0, 16);
 		}
-		return (string)$value;
+		return is_float($value) ? (string)json_encode($value) : (string)$value;
 	}
 }
