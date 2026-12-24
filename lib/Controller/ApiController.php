@@ -1597,12 +1597,12 @@ class ApiController extends Controller {
 			}
 			return $result;
 		};
+		$restored = $this->images->getBaseFolder($uid) . '/_restored';
 		try {
 			$result = \OCP\Server::get(KeyStore::class)->run([$uid], $write);
 		} catch (\Throwable $e) {
 			// the copies of the attachments made for this restore go too: "nothing was changed"
 			// left them behind, one more set with every retry (review, second look)
-			$restored = $this->images->getBaseFolder($uid) . '/_restored';
 			foreach ($fileIdMap as $newId) {
 				$this->images->trashIfOwned($uid, (string)$newId, $restored);
 			}
@@ -1613,7 +1613,10 @@ class ApiController extends Controller {
 		}
 		// only now that it is all in: the old attachments nothing points at any more go to the trash
 		$this->service->trashAfterRestore($uid, $result['_trash'] ?? [], $result['_held'] ?? []);
-		unset($result['_trash'], $result['_held']);
+		foreach ($result['_unused'] ?? [] as $newId) {
+			$this->images->trashIfOwned($uid, (string)$newId, $restored);
+		}
+		unset($result['_trash'], $result['_held'], $result['_unused']);
 		$result['attachments_failed'] = $failedFiles;
 		return new JSONResponse($result);
 	}

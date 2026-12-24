@@ -3685,7 +3685,8 @@ class RegiBaseService {
 				$sigs = [];
 				foreach ($this->records->findForCollection($cid) as $r) {
 					$rd = $r->jsonSerialize();
-					$sigs[$this->recordSignature(is_array($rd['data'] ?? null) ? $rd['data'] : [], $attachKeys)] = true;
+					$rd = is_array($rd['data'] ?? null) ? $rd['data'] : [];
+					$sigs[$this->recordSignature($rd, $attachKeys)][] = self::attachmentsOf($rd, $attachKeys);
 				}
 				$name = (string)$c->getName();
 				if (!isset($existingByName[$name])) {
@@ -3712,19 +3713,33 @@ class RegiBaseService {
 				// values used to sit under keys no column showed (review K7).
 				$keyMap = $this->matchFields($userId, $cid, $fields);
 				$attachNow = $this->attachmentKeys(array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection($cid)));
-				$dataArray = [];
+				$renamed = static function (array $data) use ($keyMap): array {
+					$out = [];
+					foreach ($data as $k => $v) {
+						$out[$keyMap[(string)$k] ?? (string)$k] = $v;
+					}
+					return $out;
+				};
+				// The records of the backup by their values. Of those with the same values and other
+				// attachments (photos without a word to them) each is a record of its own.
+				$groups = [];
 				foreach (($col['records'] ?? []) as $rec) {
-					$data0 = $this->remapAttachments($userId, is_array($rec['data'] ?? null) ? $rec['data'] : [], $attachKeys, $fileIdMap);
-					$data = [];
-					foreach ($data0 as $k => $v) {
-						$data[$keyMap[(string)$k] ?? (string)$k] = $v;
+					$was = is_array($rec['data'] ?? null) ? $rec['data'] : [];
+					$data = $renamed($this->remapAttachments($userId, $was, $attachKeys, $fileIdMap));
+					$files = self::attachmentsOf($renamed($was), $attachNow);
+					$groups[$this->recordSignature($data, $attachNow)][json_encode($files)] ??= [$files, $data];
+				}
+				$dataArray = [];
+				foreach ($groups as $sig => $group) {
+					$there = $existingByName[$name]['sigs'][$sig] ?? [];
+					$more = count($group) - count($there);   // attachments restored before have other numbers now
+					foreach ($group as [$files, $data]) {
+						if ($more > 0 && !in_array($files, $there, true) && ($files !== [] || $there === [])) {
+							$dataArray[] = $data;
+							$existingByName[$name]['sigs'][$sig][] = $files;
+							$more--;
+						}
 					}
-					$sig = $this->recordSignature($data, $attachNow);
-					if (isset($existingByName[$name]['sigs'][$sig])) {
-						continue; // duplicate → skip
-					}
-					$existingByName[$name]['sigs'][$sig] = true;
-					$dataArray[] = $data;
 				}
 				$recCount += $this->bulkInsertRecords($cid, $dataArray);
 				continue;
@@ -3788,13 +3803,15 @@ class RegiBaseService {
 			}
 			$colCount++;
 		}
-		// old attachments the restored records still point at stay where they are
+		// old attachments the restored records still point at stay where they are; copies made for
+		// records that were there already (a merge) are of no use
+		$unused = array_flip(array_map('strval', $fileIdMap));
 		foreach ($this->collections->findAllForUser($userId) as $c) {
 			$keys1 = $this->attachmentKeys(array_map(fn (FieldEntity $f) => $f->jsonSerialize(), $this->fields->findForCollection((int)$c->getId())));
 			foreach ($this->records->findForCollection((int)$c->getId()) as $r) {
 				$d = json_decode($r->getData() ?: '{}', true) ?: [];
 				foreach ($keys1 as $k) {
-					unset($oldAttachments[(string)($d[$k] ?? '')]);
+					unset($oldAttachments[(string)($d[$k] ?? '')], $unused[(string)($d[$k] ?? '')]);
 				}
 			}
 		}
@@ -3803,7 +3820,7 @@ class RegiBaseService {
 			// snapshot either: undoing one would take the restored collection away.
 			$this->history->clearForUser($userId);
 		}
-		return ['collections' => $colCount, 'records' => $recCount, 'mode' => $mode, '_trash' => $oldAttachments, '_held' => array_keys($oldFolders)];
+		return ['collections' => $colCount, 'records' => $recCount, 'mode' => $mode, '_trash' => $oldAttachments, '_held' => array_keys($oldFolders), '_unused' => array_keys($unused)];
 	}
 
 	/**
@@ -4177,6 +4194,13 @@ class RegiBaseService {
 			}
 		}
 		return $data;
+	}
+
+	/** The attachments of a record, by field: what the signature leaves out. */
+	private static function attachmentsOf(array $data, array $attachKeys): array {
+		$out = array_map('strval', array_filter(array_intersect_key($data, array_flip($attachKeys)), static fn ($v) => is_scalar($v) && (string)$v !== ''));
+		ksort($out);
+		return $out;
 	}
 
 	/** Duplicate-detection signature: non-attachment field values, order-independent. */
