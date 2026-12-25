@@ -156,6 +156,8 @@
   }
 
   // input rules (per-field character/length restrictions)
+  // a phone, upright or on its side: the same condition as in regibase.css (its part "Phones")
+  const PHONE = '(max-width: 780px), (max-height: 480px) and (pointer: coarse)';
   const RULE_TYPES = ['text', 'textarea', 'password', 'tel', 'email', 'url', 'number'];
   // choice types share the same "one option per line" config; radio/select store a
   // single value, checkbox stores several joined by ", ".
@@ -394,7 +396,8 @@
       <div class="title" v-if="current"><span v-if="shareBadge(current)" class="share-badge" :title="shareBadgeTitle(current)">{{ shareBadge(current) }}</span><span class="ic">{{ current.icon }}</span><span class="nm">{{ current.name }}</span></div>
       <div class="title" v-else><span class="nm">{{ t('All collections') }}</span></div>
       <div class="spacer"></div>
-      <button v-if="current && undoTop" class="btn ghost sm rb-undo" @click="doUndo" :title="t('Undo: {what}', {what: undoTop})">↶ {{ t('Undo') }}</button>
+      <button v-if="current && undoTop" class="btn ghost sm rb-undo" @click="doUndo" :title="t('Undo: {what}', {what: undoTop})"><span>↶ <span class="wl">{{ t('Undo') }}</span></span></button>
+      <button v-if="current" type="button" class="btn ghost ph-only tb-more" aria-haspopup="menu" :aria-label="(isOwner && !isLocked ? t('🧩 Edit collection') + ' / ' : '') + t('⚙️ Collection settings')" @click="ctxMore">⋯</button>
       <template v-if="current">
         <div class="topbar-actions">
           <div class="viewswitch">
@@ -430,13 +433,14 @@
         <div v-else class="empty">
           <div class="big">🗂️</div>
           <p>{{ t('No collections yet.') }}<br>{{ t('Create one from “＋ New collection” on the left.') }}</p>
+          <button type="button" class="btn primary ph-only" @click="openTemplatePicker">{{ t('＋ New collection') }}</button>
         </div>
       </div>
 
       <template v-else>
         <div class="listtoolbar">
           <div class="lt-top">
-            <button type="button" class="lt-toggle" :class="{on: selectionMode}" @click="toggleSelectionMode" :title="t('Search, sort & bulk actions')">☰</button>
+            <button type="button" class="lt-toggle" :class="{on: selectionMode}" @click="toggleSelectionMode" :title="t('Search, sort & bulk actions')">☰<span class="lt-lbl">{{ t('Search, sort & bulk actions') }}</span></button>
             <span class="lt-collname"><span v-if="shareBadge(current)" class="share-badge" :title="shareBadgeTitle(current)">{{ shareBadge(current) }}</span><span class="ic">{{ current.icon }}</span>{{ current.name }}</span>
             <span class="lt-count" v-if="records.length">{{ t('{shown} / {total} items', {shown: visibleRecords.length, total: records.length}) }}</span>
           </div>
@@ -480,7 +484,7 @@
               </ul>
             </div>
           </div>
-          <div class="lt-actions">
+          <div class="lt-actions" :class="{picked: selectedIds.length}">
             <span class="selcount">{{ selectedIds.length ? tn('{n} selected', selectedIds.length, '{n} selected') : t('Select records') }}</span>
             <button class="btn sm ghost" @click="selectAll" :disabled="!records.length">{{ t('Select all') }}</button>
             <button class="btn sm ghost" :disabled="!selectedIds.length" @click="clearSelection">{{ t('Clear') }}</button>
@@ -563,7 +567,7 @@
           </div>
           <!-- ノート形式（本体は「タイトル一覧｜内容」の2列。コレクション一覧＝左サイドバーが
                Notes のグループ列に相当し、全体で3ペインになる） -->
-          <div v-else-if="curView==='note'" class="note-view">
+          <div v-else-if="curView==='note'" class="note-view" :class="{'has-sel': noteCur}">
             <div class="note-pane note-titles">
               <div class="note-list">
                 <button v-for="r in visibleRecords" :key="r.id" type="button" class="note-titem" :class="{on: note.id===r.id}" @click="selNoteRec(r)" @contextmenu="ctxRecord($event, r)">
@@ -575,6 +579,7 @@
             <div class="note-pane note-content" :style="{'--rb-coll-color': current.color}">
               <template v-if="noteCur">
                 <div class="note-chead">
+                  <button type="button" class="btn sm ph-only nc-back" @click="noteBack">{{ t('← Back') }}</button>
                   <h3 class="nc-title">{{ noteCur.title }}</h3>
                   <div class="nc-acts">
                     <button type="button" class="btn sm" @click="copyRecord(noteCur)" :title="t('⧉ Copy all')">⧉</button>
@@ -626,7 +631,7 @@
        column as wide as Settings says. It reads only what the browser sends, never a secret
        field, and changes nothing. -->
   <div class="rb-aibar" v-if="ai.show && !ai.open">
-    <button type="button" class="hnd" @click="aiToggle" :title="t('Show') + ' — ' + t('AI assistant')">◀</button>
+    <button type="button" class="hnd" @click="aiToggle" :title="t('Show') + ' — ' + t('AI assistant')"><span class="aw">◀</span><span class="an">▲</span></button>
     <span class="lb">{{ t('AI assistant') }}</span>
   </div>
   <section class="rb-ai" :class="{ 'is-drop': ai.drop }" v-if="ai.show && ai.open" :style="{ '--rb-ai-width': aiWidth() }"
@@ -649,7 +654,7 @@
       <button type="button" class="rb-ai-ic" @click="aiSave(false)" :disabled="!ai.msgs.length || ai.busy || !!ai.saving" :title="t('Save the conversation')" :aria-label="t('Save the conversation')"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h8l2 2v8.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5z"/><path d="M5.5 2.5v3h5v-3M5 13.5v-4h6v4"/></svg></button>
       <button type="button" class="rb-ai-ic" @click="aiSave(true)" :disabled="!ai.msgs.length || ai.busy || !!ai.saving || !ai.ready" :title="t('Sum up the conversation and save it')" :aria-label="t('Sum up the conversation and save it')"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h10M3 6.5h10M3 9.5h6M3 12.5h4"/><path d="M11.5 10v4M9.5 12l2 2 2-2"/></svg></button>
       <button type="button" class="btn xs rb-ai-new" @click="aiClear" :disabled="ai.busy" :title="t('New conversation')" :aria-label="t('New conversation')">＋<span class="lb"> {{ t('New conversation') }}</span></button>
-      <button type="button" class="hnd" @click="aiToggle" :title="t('Hide') + ' — ' + t('AI assistant')">▶</button>
+      <button type="button" class="hnd" @click="aiToggle" :title="t('Hide') + ' — ' + t('AI assistant')"><span class="aw">▶</span><span class="an">▼</span></button>
     </div>
     <div class="rb-ai-msgs" ref="aiMsgs">
       <p class="rb-ai-hint" v-if="!ai.msgs.length">{{ t('Ask how to use RegiBase, or to help find and organise your records. Secret fields such as passwords are never shown to the assistant.') }}</p>
@@ -1495,7 +1500,7 @@
           <div v-if="pwr.plan.conflicts.length" class="field"><label>{{ t('Changed on both sides') }}</label>
             <div style="font-size:12px;color:var(--muted);margin-bottom:4px">{{ t('Choose the side whose values win. A value that only one side has is kept either way. The newer side is chosen to begin with.') }}</div>
             <div style="max-height:200px;overflow:auto;font-size:13px">
-              <div v-for="c in pwr.plan.conflicts.slice(0, 200)" :key="'c' + c.id" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:3px 0;border-bottom:1px solid var(--border)">
+              <div v-for="c in pwr.plan.conflicts.slice(0, 200)" :key="'c' + c.id" class="pws-row" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:3px 0;border-bottom:1px solid var(--border)">
                 <span style="flex:1;min-width:12em">⚠ {{ c.title }} <span style="color:var(--muted)">— {{ c.changed.join(', ') }}</span><span v-if="c.first" style="color:var(--muted)"> {{ t('(not synced before)') }}</span></span>
                 <label style="font-weight:normal;display:flex;gap:4px;align-items:center"><input type="radio" :name="'pws' + c.id" value="kp" v-model="pwr.winners[c.id]" /> KeePass <span style="color:var(--muted);font-size:11px">{{ fmtPwsTime(c.kpTime) }}</span></label>
                 <label style="font-weight:normal;display:flex;gap:4px;align-items:center"><input type="radio" :name="'pws' + c.id" value="rb" v-model="pwr.winners[c.id]" /> RegiBase <span style="color:var(--muted);font-size:11px">{{ fmtPwsTime(c.rbTime) }}</span></label>
@@ -1932,7 +1937,7 @@
     <div class="modal">
       <div class="modal-head"><h3>🕐 {{ t('Snapshots') }}<span v-if="current" style="font-weight:400;font-size:14px;color:var(--muted)"> — {{ current.icon }} {{ current.name }}</span></h3><button class="icon-btn" @click="modal=null">✕</button></div>
       <div class="modal-body">
-        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+        <div class="hist-bar" style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
           <button class="btn sm" :disabled="!undoTop || busy" @click="doUndo">↶ {{ t('Undo last change') }}</button>
           <span style="flex:1"></span>
           <button v-if="history.length" class="btn sm danger" @click="clearHistoryConfirm">{{ t('Clear snapshots') }}</button>
@@ -3494,7 +3499,12 @@
         const out = o.out > 0 ? o.out : 600;
         const img = new Image();
         img.onload = () => {
-          const maxW = 480, maxH = 380;
+          let maxW = 480, maxH = 380;
+          // on a phone the picture has to fit the dialog, or the corners to drag are cut off
+          if (window.matchMedia && window.matchMedia(PHONE).matches) {
+            maxW = Math.min(maxW, window.innerWidth - 36);
+            maxH = Math.max(110, Math.min(maxH, window.innerHeight - 220));
+          }
           const s = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1);
           const dw = Math.max(1, Math.round(img.naturalWidth * s));
           const dh = Math.max(1, Math.round(img.naturalHeight * s));
@@ -3815,6 +3825,14 @@
         if (own) items.push({ label: T('Share settings'), run: async () => { if (await go()) this.openCollSettings('share'); } });
         if (own) items.push({ sep: true }, { label: T('Delete collection'), danger: true, run: async () => { if (await go()) this.deleteCollection(); } });
         this.ctxShow(e, c.name, items);
+      },
+      /** The ⋯ of a phone's top bar: the buttons there is no room for beside the name, under their own names. */
+      ctxMore(e) {
+        const r = e.currentTarget.getBoundingClientRect();
+        const items = [];
+        if (this.isOwner && !this.isLocked) items.push({ label: T('🧩 Edit collection'), run: () => this.openSchemaEditor() });
+        items.push({ label: T('⚙️ Collection settings'), run: () => this.openCollSettings() });
+        this.ctxShow({ clientX: r.right, clientY: r.bottom + 4 }, this.current.name, items);
       },
       /** A text box: the clipboard, as EditBase does it. A masked box gives nothing away. */
       ctxText(e, el) {
@@ -5997,6 +6015,8 @@
         this.preloadFileMetas(this.current.fields, rec.data);
         this.decryptSecretsOf(rec);
       },
+      /** Back to the titles (a phone shows one pane at a time); nothing decrypted is left behind. */
+      noteBack() { this.reveal = {}; this.openDecrypted = {}; this.note.id = null; },
       async editRecord(rec) {
         if (!this.canEdit) return;
         this.form = {}; this.reveal = {}; this.editingRecordId = rec.id; this.editingOrig = rec.data; this.editBroken = {};
