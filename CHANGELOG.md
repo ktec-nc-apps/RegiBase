@@ -2,6 +2,20 @@
 
 All notable changes to RegiBase.
 
+## 0.26.6 — 2026-12-27
+
+A menu button on a smartphone, photos for the AI assistant, and a better screen on a tablet. Nothing changes on a computer. (スマートフォンのメニューのボタン、AI アシスタントへの写真、タブレットの画面の改良です。パソコンの画面は、何も変わりません。)
+
+### Added
+- On a smartphone or tablet, each category and collection in the list at the left has a ⋯ button. It opens the menu that a long press opens; an iPhone and an iPad had no way to it. (スマートフォンやタブレットの左の一覧で、カテゴリとコレクションに「⋯」ボタンを付けました。長押しと同じメニューが開きます。iPhone と iPad では、これまでこのメニューを開けませんでした。)
+- On a smartphone or tablet, the AI assistant has a button to choose photos, up to four at a time. (スマートフォンやタブレットでは、AI アシスタントに写真を選ぶボタンが出ます。一度に 4 枚まで送れます。)
+
+### Fixed
+- On a tablet, "New record" can be pressed. It was off the right edge of the screen, or under the AI assistant. (タブレットで、「＋ 新規レコード」を押せます。これまでは、画面の右にはみ出すか、AI アシスタントの下に隠れていました。)
+- On a tablet held upright, the AI assistant opens under the records. It left almost no room for them. (縦向きのタブレットでは、AI アシスタントがレコードの下に開きます。これまでは、レコードがほとんど見えなくなっていました。)
+- On a tablet held sideways, the AI assistant takes no more than half of the room beside the list. (横向きのタブレットでは、AI アシスタントの幅を、左の一覧を除いた画面の半分までにしました。)
+- On a tablet, the notes view shows the name and all the buttons of the open record. (タブレットのノート表示で、開いたレコードの名前とボタンがすべて見えます。)
+
 ## 0.26.5 — 2026-12-26
 
 The order can be changed on a smartphone without dragging. Nothing changes on a computer's full-size window. (スマートフォンで、ドラッグしなくても並べ替えができるようになりました。パソコンの通常の画面は変わりません。)
