@@ -158,6 +158,7 @@
   // input rules (per-field character/length restrictions)
   // a phone, upright or on its side: the same condition as in regibase.css (its part "Phones")
   const PHONE = '(max-width: 780px), (max-height: 480px) and (pointer: coarse)';
+  const onPhone = () => !!(window.matchMedia && window.matchMedia(PHONE).matches);
   const RULE_TYPES = ['text', 'textarea', 'password', 'tel', 'email', 'url', 'number'];
   // choice types share the same "one option per line" config; radio/select store a
   // single value, checkbox stores several joined by ", ".
@@ -9320,11 +9321,14 @@ return function render(_ctx, _cache) {
         }
         this.sidebarOpen = false; this.search = ''; this.selectedIds = [];
         this.note = { id: null };
+        const other = !this.current || this.current.id !== id;
         this.current = await api('collections/' + id);
         // remember the open collection so a page reload returns to it (see boot())
         try { localStorage.setItem('rb-open-coll', String(id)); } catch (e) { /* ignore */ }
         this.secretUnlocked = { ...this.secretUnlocked, [id]: !!sharedKeys[id] };
         await this.loadRecords();
+        // another collection begins at its top on a phone: its tools scroll away with the list on a low screen
+        if (other && onPhone()) this.$nextTick(() => { const el = this.contentEl(); if (el) el.scrollTop = 0; });
         if (push) this.pushNav({ cid: id });
       },
       pushNav(state) { try { history.pushState(state, ''); } catch (e) { /* ignore */ } },
@@ -9582,7 +9586,7 @@ return function render(_ctx, _cache) {
         img.onload = () => {
           let maxW = 480, maxH = 380;
           // on a phone the picture has to fit the dialog, or the corners to drag are cut off
-          if (window.matchMedia && window.matchMedia(PHONE).matches) {
+          if (onPhone()) {
             maxW = Math.min(maxW, window.innerWidth - 36);
             maxH = Math.max(110, Math.min(maxH, window.innerHeight - 220));
           }
