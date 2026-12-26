@@ -1588,4 +1588,14 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   #regibase-root .rb-aibar .lb { writing-mode: horizontal-tb; }
   #regibase-root .hnd .aw { display: none; }
   #regibase-root .hnd .an { display: inline; }
+  /* the bar in two rows: the name, Undo and the views, then the buttons -- New record stood off the right edge */
+  #regibase-root .topbar { flex-wrap: wrap; gap: 6px 8px; padding-top: 8px; padding-bottom: 8px; }
+  #regibase-root .topbar .spacer { display: none; }
+  #regibase-root .topbar .title { flex: 1 1 0; font-size: 20px; line-height: 1.25; }
+  #regibase-root .topbar .title .nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
+  #regibase-root .topbar-actions { display: contents; }
+  #regibase-root .viewswitch { order: 1; flex: 0 0 auto; margin: 0; }
+  #regibase-root .topbar-actions .ta-break { display: block; order: 2; flex: 0 0 100%; height: 0; }
+  #regibase-root .topbar-actions > .btn { order: 3; flex: 0 1 auto; min-width: 0; margin: 0; white-space: normal; line-height: 1.25; }
+  #regibase-root .topbar-actions > .btn.accent { margin-inline-start: auto; }
 }
