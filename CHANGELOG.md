@@ -2,6 +2,20 @@
 
 All notable changes to RegiBase.
 
+## 0.26.4 — 2026-12-26
+
+RegiBase on a smartphone: easier to read and to use, upright and on its side. Nothing changes on a computer's full-size window. (スマートフォンの画面を、縦向きでも横向きでも見やすく、使いやすくしました。パソコンの通常の大きさの画面は変わりません。)
+
+### Improved
+- A record's Delete button is on the screen again, and so are all the others. It was off the left edge and could not be pressed. (レコードの詳細画面で、「削除」を含む全てのボタンが見えます。これまで、「削除」は画面の外にあり、押せませんでした。)
+- More records on the screen: the bar above them takes two rows instead of up to five. "Edit collection" and "Collection settings" are in the ⋯ menu. (一度に見えるレコードが増えました。上のバーは、最大 5 段から 2 段になりました。「コレクション編集」と「コレクション設定」は「⋯」のメニューにあります。)
+- Notes view: the list and the note are shown one at a time, with a button to go back. A note stood one letter to a line. (ノート表示では、一覧とノートを 1 つずつ表示し、「← 戻る」で一覧に戻ります。これまでは、ノートが 1 行に 1 文字ずつ表示されていました。)
+- The table stays in view while you search or sort. (検索や並べ替えの間も、表が見えます。)
+- Cards, dialogs, the import table and the photo editor fit the screen. (カード、ダイアログ、取り込みの対応表、写真の切り抜きが画面に収まります。)
+- On its side, the list of collections opens with ☰, and the records have the width of the screen. (横向きでは、コレクションの一覧を ☰ で開き、レコードを画面の幅いっぱいに表示します。)
+- The empty start page has the button for a new collection. Another collection opens at its first record. (コレクションがまだないときの画面に、「新規コレクション」のボタンを表示します。別のコレクションを開いたときは、先頭から表示します。)
+- Buttons are larger, and an iPhone no longer enlarges the page when a field is touched. (ボタンを押しやすい大きさにしました。iPhone で入力欄に触れても、画面が勝手に拡大しません。)
+
 ## 0.26.3 — 2026-12-25
 
 Fixes from a review of the whole app: values that were lost or changed without a word. Please update. (アプリ全体の点検で見つかった、値が黙って消える・変わる不具合を直しました。更新してください。)
