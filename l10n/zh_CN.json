@@ -1264,7 +1264,9 @@
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "目标中没有可存放的机密字段的机密值：{n}。仍要移动并丢失这些值吗？",
         "Secret values not copied, because they have no secret field to go to: {n}": "因目标中没有机密字段而未复制的机密值：{n}",
         "This file holds values encrypted with another key, so it cannot be imported.": "此文件包含用另一个密钥加密的值，因此无法导入。",
-        "Secret values without a secret field to go to would be lost.": "目标中没有机密字段可存放的机密值将会丢失。"
+        "Secret values without a secret field to go to would be lost.": "目标中没有机密字段可存放的机密值将会丢失。",
+        "Move up": "上移",
+        "Move down": "下移"
     },
     "pluralForm": "nplurals=1; plural=0;"
 }

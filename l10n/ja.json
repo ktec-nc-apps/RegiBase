@@ -1264,7 +1264,9 @@
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "移動先に、秘匿項目の値を入れられる秘匿項目がありません（{n} 件）。移動すると、これらの値は失われます。移動しますか？",
         "Secret values not copied, because they have no secret field to go to: {n}": "コピー先に入れられる秘匿項目がないため、コピーしなかった秘匿項目の値：{n} 件",
         "This file holds values encrypted with another key, so it cannot be imported.": "このファイルには別の鍵で暗号化された値が入っているため、取り込めません。",
-        "Secret values without a secret field to go to would be lost.": "入れられる秘匿項目が移動先にない値があり、移動すると失われます。"
+        "Secret values without a secret field to go to would be lost.": "入れられる秘匿項目が移動先にない値があり、移動すると失われます。",
+        "Move up": "上へ移動",
+        "Move down": "下へ移動"
     },
     "pluralForm": "nplurals=1; plural=0;"
 }

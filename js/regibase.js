@@ -918,6 +918,7 @@
             <option value="file">{{ t('File attachment (PDF/Word/Excel/ODF, notes)') }}</option>
           </select>
           <div style="display:flex;gap:4px;justify-content:flex-end">
+            <button type="button" class="icon-btn row-step" :disabled="i===0" :aria-label="t('Move up')" :title="t('Move up')" @click="stepRow('field', i, -1, $event)">▲</button><button type="button" class="icon-btn row-step" :disabled="i===schemaFields.length-1" :aria-label="t('Move down')" :title="t('Move down')" @click="stepRow('field', i, 1, $event)">▼</button>
             <button class="icon-btn" @click="removeSchemaField(i)" :title="t('Delete')">🗑</button>
           </div>
           <textarea v-if="f.type==='select'||f.type==='radio'||f.type==='checkbox'" v-model="f.options" :placeholder="t('Enter choices, one per line')" style="grid-column:1/-1;min-height:56px"></textarea>
@@ -1058,6 +1059,7 @@
               <span class="reorder-title">{{ reorderTitle(r) }}</span>
               <span class="reorder-sub" v-if="reorderRowSummary(r)">{{ reorderRowSummary(r) }}</span>
             </span>
+            <button type="button" class="icon-btn row-step" :disabled="i===0" :aria-label="t('Move up')" :title="t('Move up')" @click="stepRow('record', i, -1, $event)">▲</button><button type="button" class="icon-btn row-step" :disabled="i===reorder.list.length-1" :aria-label="t('Move down')" :title="t('Move down')" @click="stepRow('record', i, 1, $event)">▼</button>
           </div>
         </div>
       </div>
@@ -3115,8 +3117,13 @@
         if (ctxSeen === e) return;
         ctxSeen = e; e.preventDefault();
         if (g.fixed) { this.ctxShow(e, g.name, [{ label: T('Collections in no category. Always at the top.'), disabled: true }]); return; }
+        const names = this.categoryNames; const at = names.indexOf(g.key);
+        const step = (by) => { this.catDrag.from = g.key; return this.catDrop({ key: names[at + by] }); };
         this.ctxShow(e, g.name, [
           { label: T('Edit category…'), run: () => this.openCategoryEdit(g) },
+          ...(onPhone() && at >= 0 ? [{ sep: true },
+            { label: T('Move up'), disabled: at === 0, run: () => step(-1) },
+            { label: T('Move down'), disabled: at === names.length - 1, run: () => step(1) }] : []),
           { sep: true },
           { label: T('Remove category (move its collections to Uncategorized)'), danger: true, run: () => this.dissolveCategory(g) },
         ]);
@@ -3827,6 +3834,12 @@
           { label: T('Category…'), run: () => this.openCategoryModal(c) },
         ];
         if (own) items.push({ label: T('Share settings'), run: async () => { if (await go()) this.openCollSettings('share'); } });
+        if (own && onPhone()) { // among those of its category that are the user's own, as the order is
+          const same = this.collections.map((x, ci) => ({ x, ci })).filter(({ x }) => x.is_owner !== false && (this.catMap[x.id] || '') === (this.catMap[c.id] || ''));
+          const at = same.findIndex(({ x }) => x.id === c.id);
+          const step = (by) => { this.collDrag.from = same[at].ci; this.cDrop(same[at + by].ci); };
+          items.push({ sep: true }, { label: T('Move up'), disabled: at < 1, run: () => step(-1) }, { label: T('Move down'), disabled: at === same.length - 1, run: () => step(1) });
+        }
         if (own) items.push({ sep: true }, { label: T('Delete collection'), danger: true, run: async () => { if (await go()) this.deleteCollection(); } });
         this.ctxShow(e, c.name, items);
       },
@@ -5582,6 +5595,21 @@
         this.autoScroll.timer = null;
         this.autoScroll.dir = 0;
         this.autoScroll.el = null;
+      },
+      /**
+       * The ▲ and ▼ of a row on a phone, where nothing can be dragged with ease: one place up or down.
+       * The list is scrolled by as much as the row moved, so that the button stays under the finger.
+       */
+      stepRow(what, i, by, e) {
+        const btn = e.currentTarget; const top = btn.getBoundingClientRect().top;
+        try { if (document.activeElement && document.activeElement !== btn) document.activeElement.blur(); } catch (_) { /* ignore */ }
+        if (what === 'field') this.moveFieldTo(i, i + by);
+        else { this.reorder.from = i; this.rDrop(i + by); }
+        this.$nextTick(() => {
+          let box = btn.parentElement;
+          while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+          if (box) box.scrollTop += btn.getBoundingClientRect().top - top;
+        });
       },
       moveFieldTo(from, to) {
         if (from === null || to === null || from === to) return;

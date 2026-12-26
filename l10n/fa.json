@@ -1264,7 +1264,9 @@
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "مقدارهای محرمانه‌ای که در مقصد فیلد محرمانه ندارند: {n}. با این حال منتقل شوند و این مقدارها از بین بروند؟",
         "Secret values not copied, because they have no secret field to go to: {n}": "مقدارهای محرمانه‌ای که چون در مقصد فیلد محرمانه نداشتند کپی نشدند: {n}",
         "This file holds values encrypted with another key, so it cannot be imported.": "این فایل مقدارهایی دارد که با کلید دیگری رمزگذاری شده‌اند، بنابراین نمی‌توان آن را وارد کرد.",
-        "Secret values without a secret field to go to would be lost.": "مقدارهای محرمانه‌ای که در مقصد فیلد محرمانه ندارند از بین می‌روند."
+        "Secret values without a secret field to go to would be lost.": "مقدارهای محرمانه‌ای که در مقصد فیلد محرمانه ندارند از بین می‌روند.",
+        "Move up": "انتقال به بالا",
+        "Move down": "انتقال به پایین"
     },
     "pluralForm": "nplurals=2; plural=(n > 1);"
 }

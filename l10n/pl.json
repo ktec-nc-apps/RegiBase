@@ -1314,7 +1314,9 @@
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Tajne wartości bez tajnego pola docelowego: {n}. Przenieść mimo to i je utracić?",
         "Secret values not copied, because they have no secret field to go to: {n}": "Tajne wartości nieskopiowane z powodu braku tajnego pola docelowego: {n}",
         "This file holds values encrypted with another key, so it cannot be imported.": "Ten plik zawiera wartości zaszyfrowane innym kluczem, więc nie można go zaimportować.",
-        "Secret values without a secret field to go to would be lost.": "Tajne wartości bez tajnego pola docelowego zostałyby utracone."
+        "Secret values without a secret field to go to would be lost.": "Tajne wartości bez tajnego pola docelowego zostałyby utracone.",
+        "Move up": "Przenieś w górę",
+        "Move down": "Przenieś w dół"
     },
     "pluralForm": "nplurals=4; plural=(n==1 ? 0 : (n%10>=2 && n%10<=4) && (n%100<12 || n%100>14) ? 1 : n!=1 && (n%10>=0 && n%10<=1) || (n%10>=5 && n%10<=9) || (n%100>=12 && n%100<=14) ? 2 : 3);"
 }

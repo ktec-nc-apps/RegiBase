@@ -1265,7 +1265,9 @@ OC.L10N.register(
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "ऐसे गुप्त मान जिनके लिए गंतव्य में कोई गुप्त फ़ील्ड नहीं है: {n}. फिर भी ले जाएँ और इन्हें खो दें?",
         "Secret values not copied, because they have no secret field to go to: {n}": "गंतव्य में गुप्त फ़ील्ड न होने के कारण कॉपी नहीं किए गए गुप्त मान: {n}",
         "This file holds values encrypted with another key, so it cannot be imported.": "इस फ़ाइल में किसी दूसरी कुंजी से एन्क्रिप्ट किए गए मान हैं, इसलिए इसे आयात नहीं किया जा सकता।",
-        "Secret values without a secret field to go to would be lost.": "जिन गुप्त मानों के लिए गंतव्य में कोई गुप्त फ़ील्ड नहीं है, वे खो जाएँगे।"
+        "Secret values without a secret field to go to would be lost.": "जिन गुप्त मानों के लिए गंतव्य में कोई गुप्त फ़ील्ड नहीं है, वे खो जाएँगे।",
+        "Move up": "ऊपर ले जाएँ",
+        "Move down": "नीचे ले जाएँ"
     },
     "nplurals=2; plural=(n != 1);"
 );

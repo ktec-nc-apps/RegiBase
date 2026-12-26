@@ -1264,7 +1264,9 @@
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Giá trị bí mật không có trường bí mật ở nơi đến: {n}. Vẫn di chuyển và mất các giá trị này?",
         "Secret values not copied, because they have no secret field to go to: {n}": "Giá trị bí mật không được sao chép vì nơi đến không có trường bí mật: {n}",
         "This file holds values encrypted with another key, so it cannot be imported.": "Tệp này có giá trị được mã hóa bằng khóa khác nên không thể nhập.",
-        "Secret values without a secret field to go to would be lost.": "Các giá trị bí mật không có trường bí mật ở nơi đến sẽ bị mất."
+        "Secret values without a secret field to go to would be lost.": "Các giá trị bí mật không có trường bí mật ở nơi đến sẽ bị mất.",
+        "Move up": "Di chuyển lên",
+        "Move down": "Di chuyển xuống"
     },
     "pluralForm": "nplurals=1; plural=0;"
 }

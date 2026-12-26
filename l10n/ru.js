@@ -1265,7 +1265,9 @@ OC.L10N.register(
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Секретные значения, для которых нет секретного поля: {n}. Всё равно переместить и потерять их?",
         "Secret values not copied, because they have no secret field to go to: {n}": "Секретные значения не скопированы, так как для них нет секретного поля: {n}",
         "This file holds values encrypted with another key, so it cannot be imported.": "В этом файле есть значения, зашифрованные другим ключом, поэтому его нельзя импортировать.",
-        "Secret values without a secret field to go to would be lost.": "Секретные значения, для которых нет секретного поля, будут потеряны."
+        "Secret values without a secret field to go to would be lost.": "Секретные значения, для которых нет секретного поля, будут потеряны.",
+        "Move up": "Переместить вверх",
+        "Move down": "Переместить вниз"
     },
     "nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);"
 );

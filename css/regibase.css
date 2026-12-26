@@ -562,6 +562,7 @@
 #regibase-root .reorder-row .reorder-cell { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 #regibase-root .reorder-row .reorder-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #regibase-root .reorder-row .reorder-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#regibase-root .icon-btn.row-step { display: none; }
 #regibase-root .reorder-row.dragging { opacity: .45; }
 #regibase-root .reorder-row.dragover { outline: 2px dashed var(--primary); outline-offset: -2px; }
 #regibase-root .schema-row .flags label { display: inline-flex; align-items: center; gap: 4px; }
@@ -1363,6 +1364,9 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   /* the fields of a collection */
   #regibase-root .schema-row input:not([type=checkbox]):not([type=radio]), #regibase-root .schema-row select, #regibase-root .schema-row textarea { min-height: 42px; margin: 0; font-size: 16px; }
   #regibase-root .schema-row .drag-handle { font-size: 22px; }
+  #regibase-root .icon-btn.row-step { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; min-width: 40px; height: 40px; padding: 0; font-size: 13px; touch-action: manipulation; }
+  #regibase-root .icon-btn.row-step:disabled { opacity: .3; }
+  #regibase-root .reorder-row { gap: 6px; padding: 5px 6px 5px 8px; }
   #regibase-root .imgcfg { gap: 8px 14px; min-width: 0; }
   #regibase-root .imgcfg .cfg, #regibase-root .schema-row .flags label { min-width: 0; min-height: 36px; white-space: nowrap; }
   #regibase-root .imgcfg .cfg:has(select), #regibase-root .imgcfg .cfg:has(.icon-btn), #regibase-root .schema-row .flags label:has(select) { flex: 1 1 100%; }

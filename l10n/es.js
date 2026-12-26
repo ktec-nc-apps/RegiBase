@@ -1265,7 +1265,9 @@ OC.L10N.register(
         "Secret values that have no secret field to go to: {n}. Move anyway and lose them?": "Valores secretos sin un campo secreto de destino: {n}. ¿Mover de todos modos y perderlos?",
         "Secret values not copied, because they have no secret field to go to: {n}": "Valores secretos no copiados por no tener un campo secreto de destino: {n}",
         "This file holds values encrypted with another key, so it cannot be imported.": "Este archivo contiene valores cifrados con otra clave, así que no se puede importar.",
-        "Secret values without a secret field to go to would be lost.": "Se perderían valores secretos que no tienen un campo secreto de destino."
+        "Secret values without a secret field to go to would be lost.": "Se perderían valores secretos que no tienen un campo secreto de destino.",
+        "Move up": "Mover hacia arriba",
+        "Move down": "Mover hacia abajo"
     },
     "nplurals=2; plural=(n != 1);"
 );
