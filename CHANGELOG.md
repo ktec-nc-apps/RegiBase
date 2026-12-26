@@ -2,6 +2,17 @@
 
 All notable changes to RegiBase.
 
+## 0.26.5 — 2026-12-26
+
+The order can be changed on a smartphone without dragging. Nothing changes on a computer's full-size window. (スマートフォンで、ドラッグしなくても並べ替えができるようになりました。パソコンの通常の画面は変わりません。)
+
+### Added
+- "Edit collection" and the order of the records have ▲ and ▼ buttons on each row. The button stays under the finger, so it can be pressed again and again. (「コレクション編集」と「レコードの登録順を編集」の各行に、▲▼ ボタンを付けました。押しても指の下からボタンが動かないので、続けて押せます。)
+- The long-press menu of a category or a collection has "Move up" and "Move down". (カテゴリやコレクションを長押しすると出るメニューに、「上へ移動」「下へ移動」を加えました。)
+
+### Fixed
+- The AI assistant no longer speaks of Ctrl+V and dragging on a smartphone or tablet. (スマートフォンやタブレットでは、AI アシスタントに Ctrl+V とドラッグの案内を表示しません。)
+
 ## 0.26.4 — 2026-12-26
 
 RegiBase on a smartphone: easier to read and to use, upright and on its side. Nothing changes on a computer's full-size window. (スマートフォンの画面を、縦向きでも横向きでも見やすく、使いやすくしました。パソコンの通常の大きさの画面は変わりません。)
