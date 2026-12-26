@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "Tệp này có giá trị được mã hóa bằng khóa khác nên không thể nhập.",
         "Secret values without a secret field to go to would be lost.": "Các giá trị bí mật không có trường bí mật ở nơi đến sẽ bị mất.",
         "Move up": "Di chuyển lên",
-        "Move down": "Di chuyển xuống"
+        "Move down": "Di chuyển xuống",
+        "Add images": "Thêm ảnh"
     },
     "nplurals=1; plural=0;"
 );

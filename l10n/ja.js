@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "このファイルには別の鍵で暗号化された値が入っているため、取り込めません。",
         "Secret values without a secret field to go to would be lost.": "入れられる秘匿項目が移動先にない値があり、移動すると失われます。",
         "Move up": "上へ移動",
-        "Move down": "下へ移動"
+        "Move down": "下へ移動",
+        "Add images": "画像を追加"
     },
     "nplurals=1; plural=0;"
 );

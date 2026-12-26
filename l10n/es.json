@@ -1266,7 +1266,8 @@
         "This file holds values encrypted with another key, so it cannot be imported.": "Este archivo contiene valores cifrados con otra clave, así que no se puede importar.",
         "Secret values without a secret field to go to would be lost.": "Se perderían valores secretos que no tienen un campo secreto de destino.",
         "Move up": "Mover hacia arriba",
-        "Move down": "Mover hacia abajo"
+        "Move down": "Mover hacia abajo",
+        "Add images": "Añadir imágenes"
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

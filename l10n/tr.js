@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "Bu dosyada başka bir anahtarla şifrelenmiş değerler var, bu yüzden içe aktarılamaz.",
         "Secret values without a secret field to go to would be lost.": "Hedefte gizli alanı olmayan gizli değerler kaybolur.",
         "Move up": "Yukarı taşı",
-        "Move down": "Aşağı taşı"
+        "Move down": "Aşağı taşı",
+        "Add images": "Resim ekle"
     },
     "nplurals=2; plural=(n > 1);"
 );

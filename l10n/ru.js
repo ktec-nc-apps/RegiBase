@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "В этом файле есть значения, зашифрованные другим ключом, поэтому его нельзя импортировать.",
         "Secret values without a secret field to go to would be lost.": "Секретные значения, для которых нет секретного поля, будут потеряны.",
         "Move up": "Переместить вверх",
-        "Move down": "Переместить вниз"
+        "Move down": "Переместить вниз",
+        "Add images": "Добавить изображения"
     },
     "nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);"
 );

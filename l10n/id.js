@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "Berkas ini berisi nilai yang dienkripsi dengan kunci lain, sehingga tidak dapat diimpor.",
         "Secret values without a secret field to go to would be lost.": "Nilai rahasia yang tidak punya ruas rahasia di tujuan akan hilang.",
         "Move up": "Pindahkan ke atas",
-        "Move down": "Pindahkan ke bawah"
+        "Move down": "Pindahkan ke bawah",
+        "Add images": "Tambah gambar"
     },
     "nplurals=1; plural=0;"
 );

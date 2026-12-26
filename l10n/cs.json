@@ -1266,7 +1266,8 @@
         "This file holds values encrypted with another key, so it cannot be imported.": "Tento soubor obsahuje hodnoty zašifrované jiným klíčem, proto ho nelze importovat.",
         "Secret values without a secret field to go to would be lost.": "Tajné hodnoty, pro které v cíli není tajné pole, by se ztratily.",
         "Move up": "Posunout nahoru",
-        "Move down": "Posunout dolů"
+        "Move down": "Posunout dolů",
+        "Add images": "Přidat obrázky"
     },
     "pluralForm": "nplurals=4; plural=(n == 1 && n % 1 == 0) ? 0 : (n >= 2 && n <= 4 && n % 1 == 0) ? 1: (n % 1 != 0 ) ? 2 : 3;"
 }

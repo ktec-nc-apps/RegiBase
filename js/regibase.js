@@ -367,12 +367,12 @@
     <nav class="coll-list">
       <template v-for="g in collGroups" :key="'g:' + g.key">
       <div class="cat-head" :class="{fixed: g.fixed, collapsed: catOpen !== g.key, dragging: catDrag.from === g.key, dragover: catDrag.over === g.key || (collDrag.from !== null && collDrag.overCat === g.key), 'has-active': !!(current && g.items.some((it) => it.c.id === current.id))}" :draggable="!g.fixed" :title="g.fixed ? t('Collections in no category. Always at the top.') : (g.note ? g.note + '\n\n' : '') + t('Drag to reorder the categories')" @click="toggleCat(g.key)" @contextmenu="ctxCat($event, g)" @dragstart="catDragStart(g, $event)" @dragover.prevent="catDragOver(g)" @dragleave="catDragLeave(g)" @drop.prevent="catDrop(g)" @dragend="catDragEnd">
-        <span class="cat-caret">{{ catOpen !== g.key ? '▸' : '▾' }}</span><span class="cat-ic">{{ g.fixed ? '📥' : (g.icon || '📂') }}</span><span class="cat-name">{{ g.name }}</span><span v-if="g.secret" class="cat-sec" :title="t('Secret category')">🕶️</span><span class="ct">{{ g.items.length }}</span>
+        <span class="cat-caret">{{ catOpen !== g.key ? '▸' : '▾' }}</span><span class="cat-ic">{{ g.fixed ? '📥' : (g.icon || '📂') }}</span><span class="cat-name">{{ g.name }}</span><span v-if="g.secret" class="cat-sec" :title="t('Secret category')">🕶️</span><span class="ct">{{ g.items.length }}</span><button v-if="!g.fixed" type="button" class="icon-btn row-menu" aria-haspopup="menu" :aria-label="g.name" @click.stop="ctxDots($event, 'ctxCat', g)">⋯</button>
       </div>
       <template v-if="catOpen === g.key">
-      <button v-for="{ c, ci } in g.items" :key="c.id" class="coll-item" :class="{active: current && current.id===c.id, dragging: collDrag.from===ci, dragover: collDrag.over===ci}" @contextmenu="ctxColl($event, c)" draggable="true" @click="selectCollection(c.id)" @dragstart="cDragStart(ci, $event)" @dragover.prevent="cDragOver(ci)" @dragleave="cDragLeave(ci)" @drop.prevent="cDrop(ci)" @dragend="cDragEnd" @mouseenter="showCollTip(c, $event)" @mousemove="moveCollTip($event)" @mouseleave="hideCollTip" @focus="showCollTip(c, $event)" @blur="hideCollTip">
+      <div v-for="{ c, ci } in g.items" :key="c.id" class="coll-row"><button class="coll-item" :class="{active: current && current.id===c.id, dragging: collDrag.from===ci, dragover: collDrag.over===ci}" @contextmenu="ctxColl($event, c)" draggable="true" @click="selectCollection(c.id)" @dragstart="cDragStart(ci, $event)" @dragover.prevent="cDragOver(ci)" @dragleave="cDragLeave(ci)" @drop.prevent="cDrop(ci)" @dragend="cDragEnd" @mouseenter="showCollTip(c, $event)" @mousemove="moveCollTip($event)" @mouseleave="hideCollTip" @focus="showCollTip(c, $event)" @blur="hideCollTip">
         <span class="ci-bar" :style="{background: c.color}"></span><span v-if="shareBadge(c)" class="share-badge" :title="shareBadgeTitle(c)">{{ shareBadge(c) }}</span><span class="ic">{{ c.icon }}</span><span class="nm">{{ c.name }}</span><span v-if="c.secret" class="ci-lock" :title="t('Secret collection')">🕶️</span><span v-if="c.locked" class="ci-lock" :title="t('Edit lock (view only)')">🔒</span><span class="ct">{{ c.record_count }}</span>
-      </button>
+      </button><button type="button" class="icon-btn row-menu" aria-haspopup="menu" :aria-label="c.name" @click="ctxDots($event, 'ctxColl', c)">⋯</button></div>
       </template>
       </template>
       <div v-if="!collections.length" class="empty" style="padding:24px 8px">
@@ -676,6 +676,9 @@
         <span class="rb-ai-thumb" v-for="(im, k) in ai.images" :key="im.id"><img :src="im.url" :alt="im.name" :title="im.name"><button type="button" :title="t('Remove image')" :aria-label="t('Remove image')" @click="aiUnattach(k)">×</button></span>
         <p class="rb-ai-attnote" v-if="ai.attNote" role="alert">{{ ai.attNote }}</p>
       </div>
+      <!-- A finger has neither Ctrl+V nor anything to drop: this button asks the phone for its photos. -->
+      <button type="button" class="rb-ai-photo" v-if="ai.imagesOk" @click="$refs.aiFile.click()" :disabled="!ai.ready" :title="t('Add images')" :aria-label="t('Add images')"><svg viewBox="0 0 16 16" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.6"/><circle cx="5.4" cy="6.2" r="1.15"/><path d="M2.2 11.8l3.4-3.1 2.4 2.1 2.9-3 3 3"/></svg></button>
+      <input type="file" ref="aiFile" v-if="ai.imagesOk" multiple accept="image/jpeg,image/png,image/gif,image/webp" style="display:none" @change="aiPicked">
       <textarea v-model="ai.input" rows="2" :placeholder="ai.ready ? t('Message to the assistant…') : aiNotReady()" :disabled="!ai.ready"
         @keydown="aiKey($event)" @paste="aiPaste" @compositionstart="ai.composing = true" @compositionend="ai.composing = false"></textarea>
       <button type="button" class="btn primary" @click="aiSend" :disabled="ai.busy || !ai.ready || (!ai.input.trim() && !ai.images.length)">{{ t('Send') }}</button>
@@ -3843,6 +3846,11 @@
         if (own) items.push({ sep: true }, { label: T('Delete collection'), danger: true, run: async () => { if (await go()) this.deleteCollection(); } });
         this.ctxShow(e, c.name, items);
       },
+      /** The ⋯ of a heading or a collection in a phone's list: the menu a long press opens, which an iPhone never does. */
+      ctxDots(e, menu, x) {
+        const r = e.currentTarget.getBoundingClientRect();
+        this[menu]({ clientX: r.right, clientY: r.bottom + 2, preventDefault() {} }, x);
+      },
       /** The ⋯ of a phone's top bar: the buttons there is no room for beside the name, under their own names. */
       ctxMore(e) {
         const r = e.currentTarget.getBoundingClientRect();
@@ -4132,6 +4140,12 @@
         if (!this.aiHasFiles(e)) { return; }
         e.preventDefault();
         this.aiAddFiles(Array.from(e.dataTransfer.files || []));
+      },
+      /** Photos chosen with the button. The box is emptied, so that the same photo can be chosen again after × has taken it off. */
+      aiPicked(e) {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length) { this.aiAddFiles(files); }
       },
       /**
        * Add images to the question: PNG, JPEG, GIF or WebP, up to 4, at most 5 MB each. A photo

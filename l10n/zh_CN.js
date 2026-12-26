@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "此文件包含用另一个密钥加密的值，因此无法导入。",
         "Secret values without a secret field to go to would be lost.": "目标中没有机密字段可存放的机密值将会丢失。",
         "Move up": "上移",
-        "Move down": "下移"
+        "Move down": "下移",
+        "Add images": "添加图片"
     },
     "nplurals=1; plural=0;"
 );

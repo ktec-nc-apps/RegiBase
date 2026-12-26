@@ -562,7 +562,8 @@
 #regibase-root .reorder-row .reorder-cell { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 #regibase-root .reorder-row .reorder-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #regibase-root .reorder-row .reorder-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#regibase-root .icon-btn.row-step { display: none; }
+#regibase-root .icon-btn.row-step, #regibase-root .icon-btn.row-menu { display: none; }
+#regibase-root .coll-row { display: contents; }
 #regibase-root .reorder-row.dragging { opacity: .45; }
 #regibase-root .reorder-row.dragover { outline: 2px dashed var(--primary); outline-offset: -2px; }
 #regibase-root .schema-row .flags label { display: inline-flex; align-items: center; gap: 4px; }
@@ -1055,6 +1056,16 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
 }
 #regibase-root .rb-ai-thumb button:hover, #regibase-root .rb-ai-thumb button:focus-visible { background: var(--danger, #c00); }
 #regibase-root .rb-ai-attnote { flex: 1 0 100%; margin: 0; color: var(--danger); font-size: 12.5px; }
+/* photos from the phone: shown where a finger is used; with a mouse there are Ctrl+V and dropping */
+#regibase-root .rb-ai-foot .rb-ai-photo { display: none; }
+@media (pointer: coarse) {
+  #regibase-root .rb-ai-foot .rb-ai-photo {
+    flex: 0 0 44px; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-width: 0; min-height: 0; margin: 0; padding: 0;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; touch-action: manipulation;
+  }
+  #regibase-root .rb-ai-foot .rb-ai-photo:disabled { opacity: .4; cursor: default; }
+  #regibase-root .rb-ai-foot .rb-ai-photo svg { display: block; }
+}
 #regibase-root .rb-ai.is-drop { outline: 2px dashed var(--primary); outline-offset: -4px; }
 @media (max-width: 780px) {
   #regibase-root .layout.has-ai { flex-direction: column; }
@@ -1428,6 +1439,11 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   #regibase-root .sidebar { width: min(340px, calc(100vw - 40px)); }
   #regibase-root .cat-head { min-height: 42px; }
   #regibase-root .coll-item { min-height: 44px; margin-top: 0; }
+  #regibase-root .icon-btn.row-menu { display: inline-flex; flex: 0 0 40px; width: 40px; height: 40px; padding: 0; font-size: 20px; color: var(--muted); touch-action: manipulation; }
+  #regibase-root .cat-head .row-menu { margin: -7px -8px -7px 0; }
+  #regibase-root .cat-head.fixed .ct { margin-inline-end: 38px; }  /* in line with those that have a ⋯ */
+  #regibase-root .coll-row { display: flex; align-items: center; }
+  #regibase-root .coll-list .coll-row .coll-item { flex: 1 1 0; width: auto; min-width: 0; gap: 7px; padding-inline: 8px 2px; }
   #regibase-root .sidebar-foot { gap: 6px; padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
   #regibase-root .sidebar-foot .btn { margin: 0; }
 

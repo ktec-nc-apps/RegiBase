@@ -1266,7 +1266,8 @@
         "This file holds values encrypted with another key, so it cannot be imported.": "이 파일에는 다른 키로 암호화된 값이 들어 있어 가져올 수 없습니다.",
         "Secret values without a secret field to go to would be lost.": "대상에 넣을 비밀 항목이 없는 비밀 값은 사라집니다.",
         "Move up": "위로 이동",
-        "Move down": "아래로 이동"
+        "Move down": "아래로 이동",
+        "Add images": "이미지 추가"
     },
     "pluralForm": "nplurals=1; plural=0;"
 }

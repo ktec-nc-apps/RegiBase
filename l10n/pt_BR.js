@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "Este arquivo contém valores criptografados com outra chave, então não pode ser importado.",
         "Secret values without a secret field to go to would be lost.": "Valores secretos sem um campo secreto de destino seriam perdidos.",
         "Move up": "Mover para cima",
-        "Move down": "Mover para baixo"
+        "Move down": "Mover para baixo",
+        "Add images": "Adicionar imagens"
     },
     "nplurals=2; plural=(n != 1);"
 );

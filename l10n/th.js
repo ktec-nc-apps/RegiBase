@@ -1267,7 +1267,8 @@ OC.L10N.register(
         "This file holds values encrypted with another key, so it cannot be imported.": "ไฟล์นี้มีค่าที่เข้ารหัสด้วยคีย์อื่น จึงนำเข้าไม่ได้",
         "Secret values without a secret field to go to would be lost.": "ค่าลับที่ไม่มีช่องลับรองรับที่ปลายทางจะสูญหาย",
         "Move up": "เลื่อนขึ้น",
-        "Move down": "เลื่อนลง"
+        "Move down": "เลื่อนลง",
+        "Add images": "เพิ่มรูปภาพ"
     },
     "nplurals=1; plural=0;"
 );
