@@ -1065,7 +1065,11 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   }
   #regibase-root .rb-ai-foot .rb-ai-photo:disabled { opacity: .4; cursor: default; }
   #regibase-root .rb-ai-foot .rb-ai-photo svg { display: block; }
+  #regibase-root .rb-ai-foot .rb-ai-photo.wait { opacity: 1; }
+  #regibase-root .rb-ai-foot .rb-ai-photo.wait svg { display: none; }
+  #regibase-root .rb-ai-foot .rb-ai-photo.wait::after { content: ''; width: 18px; height: 18px; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: rb-photo-wait .8s linear infinite; }
 }
+@keyframes rb-photo-wait { to { transform: rotate(1turn); } }
 #regibase-root .rb-ai.is-drop { outline: 2px dashed var(--primary); outline-offset: -4px; }
 @media (max-width: 780px) {
   #regibase-root .layout.has-ai { flex-direction: column; }
