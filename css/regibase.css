@@ -1571,3 +1571,21 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   #regibase-root .layout.has-ai:has(> .rb-ai) .topbar .title .ic { font-size: 18px; }
   #regibase-root .layout.has-ai:has(> .rb-ai) .vbtn { width: 34px; }
 }
+
+/* ---------- A tablet held upright ----------
+   The list at the left stays, and beside the assistant's own column next to nothing was left for the
+   work: here the assistant opens under the work, as on a phone. 5/4 and not "portrait", so that the
+   on-screen keyboard, which takes the height, does not turn the page round while someone types. */
+@media (min-width: 781px) and (max-width: 1100px) and (min-height: 481px) and (max-aspect-ratio: 5/4) and (pointer: coarse) {
+  #regibase-root .layout.has-ai { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  #regibase-root .layout.has-ai > .sidebar { grid-column: 1; grid-row: 1 / 3; min-height: 0; }
+  #regibase-root .layout.has-ai > .main { grid-column: 2; grid-row: 1; min-height: 0; }
+  #regibase-root .layout.has-ai > .rb-aibar, #regibase-root .layout.has-ai > .rb-ai { grid-column: 2; grid-row: 2; width: auto; border-left: 0; border-top: 1px solid var(--border); }
+  #regibase-root .layout.has-ai:has(> .rb-ai) { grid-template-rows: minmax(0, 1fr) minmax(0, 45%); }
+  #regibase-root .layout.has-ai > .rb-ai { max-width: none; }
+  #regibase-root .rb-ai-grip { display: none; }
+  #regibase-root .rb-aibar { height: calc(36px + env(safe-area-inset-bottom, 0px)); box-sizing: border-box; flex-direction: row; justify-content: center; gap: 6px; padding: 0 10px env(safe-area-inset-bottom, 0px); }
+  #regibase-root .rb-aibar .lb { writing-mode: horizontal-tb; }
+  #regibase-root .hnd .aw { display: none; }
+  #regibase-root .hnd .an { display: inline; }
+}
