@@ -1616,7 +1616,7 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   #regibase-root .note-chead .nc-title { flex: 1 1 0; }
 }
 /* Undo as its arrow alone, so that the name keeps its room. */
-@container rb-main (max-width: 510px) {
+@container rb-main (max-width: 525px) {
   #regibase-root .topbar .wl { display: none; }
 }
 /* Beside the assistant on a small tablet: the bar and the rows of a phone, its other buttons in the ⋯ menu. */
