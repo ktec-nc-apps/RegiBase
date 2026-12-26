@@ -1572,10 +1572,69 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   #regibase-root .layout.has-ai:has(> .rb-ai) .vbtn { width: 34px; }
 }
 
-/* ---------- A tablet held upright ----------
-   The list at the left stays, and beside the assistant's own column next to nothing was left for the
-   work: here the assistant opens under the work, as on a phone. 5/4 and not "portrait", so that the
-   on-screen keyboard, which takes the height, does not turn the page round while someone types. */
+/* ---------- A tablet ----------
+   Wider than a phone and worked with a finger. What is narrow there is not the screen but the work
+   between the list and the assistant, so the rules go by that column's own width. */
+@media (min-width: 781px) and (min-height: 481px) and (pointer: coarse) {
+  #regibase-root .main { container: rb-main / inline-size; }
+  /* the assistant beside the work: never more than half of what the list leaves */
+  #regibase-root .layout.has-ai > .rb-ai { max-width: calc((100vw - var(--sidebar-w)) / 2); }
+  /* the ⋯ of a category and of a collection, as on a phone: an iPad tells a page nothing of a long press */
+  #regibase-root .icon-btn.row-menu { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 38px; width: 38px; height: 38px; margin: 0; padding: 0; font-size: 20px; color: var(--muted); touch-action: manipulation; }
+  #regibase-root .cat-head .row-menu { margin: -7px -8px -7px 0; }
+  #regibase-root .cat-head.fixed .ct { margin-inline-end: 36px; }
+  #regibase-root .coll-row { display: flex; align-items: center; }
+  #regibase-root .coll-list .coll-row .coll-item { flex: 1 1 0; width: auto; min-width: 0; padding-inline-end: 2px; }
+}
+/* The bar in two rows: the name, Undo and the views, then the buttons. New record stood off the right
+   edge, or under the assistant, and the name had room for one letter. */
+@container rb-main (max-width: 960px) {
+  #regibase-root .topbar { flex-wrap: wrap; gap: 6px 8px; padding-top: 8px; padding-bottom: 8px; }
+  #regibase-root .topbar .spacer { display: none; }
+  #regibase-root .topbar .title { flex: 1 1 0; font-size: 20px; line-height: 1.25; }
+  #regibase-root .topbar .title .nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
+  #regibase-root .topbar-actions { display: contents; }
+  #regibase-root .viewswitch { order: 1; flex: 0 0 auto; margin: 0; }
+  #regibase-root .topbar-actions .ta-break { display: block; order: 2; flex: 0 0 100%; height: 0; }
+  #regibase-root .topbar-actions > .btn { order: 3; flex: 0 1 auto; min-width: 0; margin: 0; white-space: normal; line-height: 1.25; }
+  #regibase-root .topbar-actions > .btn.accent { margin-inline-start: auto; }
+}
+/* The notes: the name of the open one over its buttons ... */
+@container rb-main (max-width: 760px) {
+  #regibase-root .note-chead { flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px; }
+  #regibase-root .note-chead .nc-title { flex: 1 1 100%; font-size: 17px; }
+  #regibase-root .note-chead .nc-acts { flex: 1 1 100%; flex-wrap: wrap; margin: 0; }
+  #regibase-root .note-chead .nc-acts .btn { margin: 0; }
+}
+/* ... and where the two do not fit side by side, one at a time, with the way back */
+@container rb-main (max-width: 620px) {
+  #regibase-root .btn.nc-back { display: inline-flex; flex: 0 0 auto; margin: 0; }
+  #regibase-root .note-view { position: relative; }
+  #regibase-root .note-titles { flex: 1 1 100%; border-right: 0; }
+  #regibase-root .note-view .note-content { display: none; }
+  #regibase-root .note-view.has-sel .note-content { display: flex; position: absolute; inset: 0; background: var(--surface); }
+  #regibase-root .note-chead .nc-title { flex: 1 1 0; }
+}
+/* Undo as its arrow alone, so that the name keeps its room. */
+@container rb-main (max-width: 510px) {
+  #regibase-root .topbar .wl { display: none; }
+}
+/* Beside the assistant on a small tablet: the bar and the rows of a phone, its other buttons in the ⋯ menu. */
+@container rb-main (max-width: 480px) {
+  #regibase-root .rec-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; }
+  #regibase-root .rec-row .rr-title { max-width: none; }
+  #regibase-root .rec-row .rr-sub { grid-row: 2; font-size: 12.5px; font-weight: 400; }
+  #regibase-root .rec-row .rr-chev { grid-column: 2; grid-row: 1 / 3; }
+  #regibase-root .topbar { padding-left: 12px; padding-right: 12px; }
+  #regibase-root .topbar .title { font-size: 17px; }
+  #regibase-root .btn.ph-only.tb-more { display: inline-flex; flex: 0 0 auto; justify-content: center; width: 42px; height: 40px; margin: 0; padding: 0; font-size: 20px; }
+  #regibase-root .topbar-actions .btn.sm:not(.accent) { display: none; }
+  #regibase-root .topbar .title, #regibase-root .topbar .rb-undo, #regibase-root .topbar .tb-more { order: 0; }
+  #regibase-root .topbar-actions .ta-break { order: 1; }
+  #regibase-root .viewswitch { order: 2; }
+}
+/* Held upright: the assistant opens under the work, as on a phone. 5/4 and not "portrait", so that
+   the on-screen keyboard, which takes the height, does not turn the page round while someone types. */
 @media (min-width: 781px) and (max-width: 1100px) and (min-height: 481px) and (max-aspect-ratio: 5/4) and (pointer: coarse) {
   #regibase-root .layout.has-ai { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   #regibase-root .layout.has-ai > .sidebar { grid-column: 1; grid-row: 1 / 3; min-height: 0; }
@@ -1588,14 +1647,4 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
   #regibase-root .rb-aibar .lb { writing-mode: horizontal-tb; }
   #regibase-root .hnd .aw { display: none; }
   #regibase-root .hnd .an { display: inline; }
-  /* the bar in two rows: the name, Undo and the views, then the buttons -- New record stood off the right edge */
-  #regibase-root .topbar { flex-wrap: wrap; gap: 6px 8px; padding-top: 8px; padding-bottom: 8px; }
-  #regibase-root .topbar .spacer { display: none; }
-  #regibase-root .topbar .title { flex: 1 1 0; font-size: 20px; line-height: 1.25; }
-  #regibase-root .topbar .title .nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
-  #regibase-root .topbar-actions { display: contents; }
-  #regibase-root .viewswitch { order: 1; flex: 0 0 auto; margin: 0; }
-  #regibase-root .topbar-actions .ta-break { display: block; order: 2; flex: 0 0 100%; height: 0; }
-  #regibase-root .topbar-actions > .btn { order: 3; flex: 0 1 auto; min-width: 0; margin: 0; white-space: normal; line-height: 1.25; }
-  #regibase-root .topbar-actions > .btn.accent { margin-inline-start: auto; }
 }
