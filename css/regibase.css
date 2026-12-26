@@ -977,6 +977,8 @@ html.rb-col-resizing, html.rb-col-resizing * { cursor: col-resize !important; -w
 #regibase-root .rb-ai-head .model { font-weight: 400; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
 #regibase-root .rb-ai-msgs { flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 #regibase-root .rb-ai-msgs .rb-ai-hint { color: var(--muted); margin: 4px 0; }
+/* a phone or tablet has neither Ctrl+V nor anything to drop */
+@media (pointer: coarse) { #regibase-root .rb-ai-msgs .rb-ai-hint.ai-by-key { display: none; } }
 #regibase-root .rb-ai-msgs .rb-ai-msg { display: flex; flex-direction: column; max-width: 92%; }
 #regibase-root .rb-ai-msgs .rb-ai-msg.is-user { align-self: flex-end; align-items: flex-end; }
 #regibase-root .rb-ai-msgs .rb-ai-msg.is-bot { align-self: flex-start; }

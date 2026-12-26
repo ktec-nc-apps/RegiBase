@@ -659,7 +659,7 @@
     </div>
     <div class="rb-ai-msgs" ref="aiMsgs">
       <p class="rb-ai-hint" v-if="!ai.msgs.length">{{ t('Ask how to use RegiBase, or to help find and organise your records. Secret fields such as passwords are never shown to the assistant.') }}</p>
-      <p class="rb-ai-hint" v-if="!ai.msgs.length && ai.imagesOk">{{ t('You can also paste (Ctrl+V) or drop images here.') }}</p>
+      <p class="rb-ai-hint ai-by-key" v-if="!ai.msgs.length && ai.imagesOk">{{ t('You can also paste (Ctrl+V) or drop images here.') }}</p>
       <!-- Each message can be copied as it stands (the owner, 2026-10-06): the button shows while
            the pointer is on the message; images sent with a question are shown small above its words. -->
       <div class="rb-ai-msg" :class="m.role === 'user' ? 'is-user' : 'is-bot'" v-for="(m, i) in ai.msgs" :key="i"><div class="rb-ai-bubble"><div class="rb-ai-imgs" v-if="m.images && m.images.length"><img v-for="(im, k) in m.images" :key="k" :src="im.url" :alt="im.name" :title="im.name"></div>{{ m.text }}<div class="rb-ai-acts" v-if="m.actions && m.actions.length"><div class="rb-ai-acts-h">{{ t('What was actually done') }}</div><div class="rb-ai-act" v-for="(a, k) in m.actions" :key="k" :class="a.ok ? 'ok' : 'ng'"><span class="mk">{{ a.ok ? '✓' : '✗' }}</span> <span>{{ a.ok ? (a.report || aiToolLabel(a)) : aiToolLabel(a) }}</span><span v-if="!a.ok" class="ng-t"> （{{ t('Failed') }}）</span></div></div></div><button type="button" class="rb-ai-copy" v-if="m.text" :class="{ done: m.copied }" :title="t('Copy')" :aria-label="t('Copy')" @click="aiCopy(m)">{{ m.copied ? '✓' : '📋' }}<span class="rb-ai-copied" v-if="m.copied" role="status">{{ t('Copied') }}</span></button></div>

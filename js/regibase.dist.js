@@ -694,7 +694,7 @@ const _hoisted_213 = {
 }
 const _hoisted_214 = {
   key: 1,
-  class: "rb-ai-hint"
+  class: "rb-ai-hint ai-by-key"
 }
 const _hoisted_215 = { class: "rb-ai-bubble" }
 const _hoisted_216 = {
